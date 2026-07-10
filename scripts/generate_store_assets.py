@@ -137,7 +137,7 @@ def main() -> None:
     frame = fetch_png(GABBRO_FRAME_URL)
 
     logo.resize((144, 144), Image.Resampling.LANCZOS).save(OUTPUT / "icon-large.png")
-    logo.resize((48, 48), Image.Resampling.LANCZOS).save(OUTPUT / "icon-small.png")
+    logo.resize((80, 80), Image.Resampling.LANCZOS).save(OUTPUT / "icon-small.png")
     create_banner(logo, frame).convert("RGB").save(
         OUTPUT / "marketing-banner.png", optimize=True
     )

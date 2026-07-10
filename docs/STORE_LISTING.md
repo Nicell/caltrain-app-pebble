@@ -3,7 +3,7 @@
 ## Suggested metadata
 
 - **Name:** Caltrain.app
-- **Category:** Travel
+- **Category:** Daily
 - **Website:** https://caltrain.app/pebble
 - **Source:** https://github.com/Nicell/caltrain-app-pebble
 - **Version:** 1.0.0
@@ -31,13 +31,13 @@ Initial release with live departures, automatic or preferred station selection, 
 ## Asset checklist
 
 - Large app icon: 144×144 PNG.
-- Small app icon: 48×48 PNG.
+- Small app icon: 80×80 PNG.
 - Marketing banner: 720×320 PNG.
 - Round 2 screenshots: native 260×260 PNG, unframed, up to five.
 - Time 2 screenshots: native 200×228 PNG, unframed, up to five.
 - Optional header images: up to three per platform; confirm dimensions in the current dashboard before producing them.
 
-The store icons are independent of the 25×25 watch launcher icon in `resources/menu-icon.png`. The 144×144 and 48×48 store icons are direct high-quality resizes of Caltrain.app's canonical `mobile_logo192.png` artwork.
+The store icons are independent of the 25×25 watch launcher icon in `resources/menu-icon.png`. The 144×144 and 80×80 store icons are direct high-quality resizes of Caltrain.app's canonical `mobile_logo192.png` artwork.
 
 For the banner, use a simple high-contrast background, the Caltrain.app name and short value proposition, and one or two framed watch screenshots. Listing screenshots themselves must remain unframed.
 
