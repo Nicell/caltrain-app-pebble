@@ -1,0 +1,13 @@
+build/
+node_modules/
+.lock-waf_*
+.DS_Store
+*.pbw
+pebble_screenshot_*.png
+
+# Local design exploration and visual-review captures. Final listing
+# screenshots live in screenshots/store/.
+docs/concepts/
+screenshots/review/
+screenshots/launcher-*.png
+__pycache__/

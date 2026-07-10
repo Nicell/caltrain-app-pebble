@@ -1,0 +1,94 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "stations.generated.h"
+
+#define MAX_DEPARTURES 10
+#define MAX_ROUTE_STOPS 31
+#define PICKER_COUNT (STATION_COUNT + 1)
+#define PICKER_VISIBLE_ROWS 5
+#define ROUTE_VISIBLE_ROWS 4
+
+typedef enum {
+  SCREEN_DEPARTURES,
+  SCREEN_STATIONS,
+  SCREEN_DETAIL,
+  SCREEN_ROUTE,
+  SCREEN_COUNT
+} ScreenId;
+
+typedef enum {
+  STATION_MODE_NEAREST,
+  STATION_MODE_PREFERRED
+} StationMode;
+
+typedef enum {
+  DATA_SOURCE_NONE,
+  DATA_SOURCE_LIVE,
+  DATA_SOURCE_CACHED_LIVE,
+  DATA_SOURCE_SCHEDULE
+} DataSource;
+
+typedef enum {
+  SYNC_IDLE,
+  SYNC_REQUESTING,
+  SYNC_FAILED
+} SyncState;
+
+typedef struct {
+  int32_t number;
+  int32_t departure;
+  uint8_t destination;
+  uint8_t minutes_late;
+  uint8_t type;
+} Departure;
+
+typedef struct {
+  int32_t scheduled;
+  int32_t estimated;
+  uint8_t station;
+} RouteStop;
+
+typedef struct {
+  ScreenId screen;
+  StationMode station_mode;
+  DataSource data_source;
+  SyncState sync_state;
+  Departure departures[MAX_DEPARTURES];
+  int departure_count;
+  int station;
+  int selected;
+  int visible_start;
+  int departure_visible_rows;
+  int picker_selected;
+  Departure active_departure;
+  int active_station;
+  DataSource active_data_source;
+  int32_t active_updated;
+  bool has_active_departure;
+  RouteStop route_stops[MAX_ROUTE_STOPS];
+  int route_count;
+  int route_boarding_index;
+  int route_selected;
+  bool nearest_resolved;
+  bool phone_connected;
+  int32_t last_updated;
+  char status[32];
+} AppState;
+
+void app_state_init(AppState *state, int station, StationMode station_mode);
+void app_state_set_status(AppState *state, const char *status);
+void app_state_set_departures(AppState *state, const Departure *departures,
+                              int count, DataSource source, int32_t updated);
+void app_state_move_departure(AppState *state, int delta);
+void app_state_move_picker(AppState *state, int delta);
+void app_state_update_visible_start(AppState *state);
+int app_state_picker_window_start(const AppState *state, int visible_rows);
+bool app_state_open_selected_departure(AppState *state);
+void app_state_set_route(AppState *state, const RouteStop *stops, int count,
+                         int boarding_index);
+void app_state_move_route(AppState *state, int delta);
+int app_state_route_window_start(const AppState *state, int visible_rows);

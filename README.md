@@ -1,0 +1,95 @@
+# Caltrain.app for Pebble
+
+A fast Caltrain departures app for Pebble Round 2 and Pebble Time 2. It pairs a native C watch UI with a bundled PebbleKit JS phone component for location and live train data.
+
+<p align="center">
+  <img src="screenshots/store/round2/01-departures.png" alt="Upcoming departures on Pebble Round 2" width="260">
+  <img src="screenshots/store/round2/03-overview.png" alt="Train overview on Pebble Round 2" width="260">
+</p>
+
+## Features
+
+- Picks the nearest station using a one-shot, low-accuracy phone location lookup.
+- Lets you override automatic location with a preferred station.
+- Shows up to ten upcoming departures with live estimates and delays from [Caltrain.app](https://caltrain.app/).
+- Opens each train into an overview and scrollable route timeline.
+- Falls back to cached live departures, then an on-watch network timetable, when the phone or internet is unavailable.
+- Remembers the last resolved station so the app remains useful while disconnected.
+- Supports touch gestures and equivalent hardware-button controls.
+- Refreshes conservatively and keeps the current time visible throughout the app.
+
+## Online and offline behavior
+
+With a phone connection, the bundled PebbleKit JS component can resolve the nearest station and retrieve current train information. Raw coordinates are used only to choose the nearest station: they are not stored and are not sent to Caltrain.app.
+
+The watch also stores a compact network-wide weekday/weekend timetable. When live data is unavailable it first shows still-useful cached departures, then scheduled departures from that local timetable. Offline information is labeled `OFFLINE SCHEDULE` so scheduled times are never presented as real-time predictions.
+
+The watch requests live data on launch, station change, and reconnection, then at most every two minutes while open. Failed requests use an increasing retry delay. The recurring timetable is checked no more than once every seven days and transferred only when its version changes.
+
+## Controls
+
+| Action | Touch | Button |
+| --- | --- | --- |
+| Previous item | Swipe down | Up |
+| Next item | Swipe up | Down |
+| Open / choose | Tap or swipe left | Select |
+| Back / exit | Swipe right | Back |
+
+On the departures screen, move above the first train to select the station header. Open it to choose a preferred station or return to automatic nearest-station selection.
+
+## Build and test
+
+Prerequisites:
+
+- `pebble-tool` 5.0.32 or newer
+- A current SDK with Emery and Gabbro support; this project is built with SDK 4.17
+- Node.js and npm
+- A C11 compiler for native unit tests
+
+```sh
+npm install
+npm test
+pebble build
+```
+
+Run the Round 2 emulator:
+
+```sh
+pebble install --emulator gabbro
+```
+
+Run the Time 2 emulator:
+
+```sh
+pebble install --emulator emery
+```
+
+Networking and location require the paired phone's PebbleKit JS bridge. The watch retains its last resolved station, labels it `LAST STATION` until nearest-station lookup succeeds, and uses Palo Alto only as the first-install fallback.
+
+## Implementation
+
+The production watch code is native C. It uses one Pebble `Window` per screen so PebbleOS owns transitions and input routing. The current build uses about 16 KB of static RAM on both platforms.
+
+The watch sends its station request and timetable version over AppMessage. PebbleKit JS performs the one-shot phone location lookup, fetches the Caltrain.app live payload, filters it to at most ten upcoming departures, and returns a compact response. It separately compacts the full standard schedule into a deduplicated network-wide binary timetable of roughly 8 KB.
+
+Timetable transfer uses 240-byte chunks and two persistence banks. The watch validates a complete FNV-versioned transfer before switching banks, so a phone disconnect cannot replace the last good schedule with a partial update.
+
+- [`docs/API.md`](docs/API.md) documents the discovered Caltrain.app endpoints and payloads.
+- [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) describes native/phone module boundaries.
+- [`docs/UX.md`](docs/UX.md) records the information architecture and battery decisions.
+- [`docs/SCREENSHOTS.md`](docs/SCREENSHOTS.md) documents the release screenshot set.
+- [`docs/STORE_LISTING.md`](docs/STORE_LISTING.md) contains the draft RePebble listing.
+
+Station coordinates come from Caltrain's official GTFS feed. Live and schedule data come from Caltrain.app with the owner's permission. Station and protocol representations are generated from `src/common/stations.json` and `package.json`; run `npm run generate` after changing either contract.
+
+## Privacy and support
+
+Caltrain.app for Pebble has no accounts, analytics, advertising, or background location tracking. Location is requested on the paired phone only when needed to choose the nearest station. The chosen station, compact train results, and schedule data are sent to the watch; raw coordinates are not persisted or sent to the train-data service.
+
+For bugs and feature requests, use [GitHub Issues](https://github.com/Nicell/caltrain-app-pebble/issues). More information is available at [caltrain.app/pebble](https://caltrain.app/pebble).
+
+This is an unofficial, community-built app and is not affiliated with or endorsed by Caltrain. Train information is provided by Caltrain.app with permission and may be delayed or inaccurate; verify important trips against official service information.
+
+## License
+
+The source code is available under the [MIT License](LICENSE). The launcher icon is original, grid-aligned artwork created for this app.
