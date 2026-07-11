@@ -12,6 +12,8 @@ void app_state_init(AppState *state, int station, StationMode station_mode) {
   state->station = station >= 0 && station < STATION_COUNT ? station : 15;
   state->selected = -1;
   state->departure_visible_rows = 3;
+  state->departure_row_height = DEPARTURE_ROW_HEIGHT;
+  state->picker_row_height = PICKER_ROW_HEIGHT;
   state->nearest_resolved = station_mode == STATION_MODE_PREFERRED;
   app_state_set_status(state, "Waiting for phone");
 }
@@ -28,6 +30,21 @@ void app_state_update_visible_start(AppState *state) {
     state->visible_start = state->selected;
   else if (state->selected >= state->visible_start + visible_rows)
     state->visible_start = state->selected - visible_rows + 1;
+  state->departure_scroll_px = state->visible_start *
+                               state->departure_row_height;
+}
+
+void app_state_clamp_departure_scroll(AppState *state) {
+  int visible_rows = state->departure_visible_rows;
+  if (visible_rows < 1 || visible_rows > 3) visible_rows = 3;
+  int max_start = state->departure_count - visible_rows;
+  if (max_start < 0) max_start = 0;
+  int max_scroll = max_start * state->departure_row_height;
+  if (state->departure_scroll_px < 0) state->departure_scroll_px = 0;
+  if (state->departure_scroll_px > max_scroll)
+    state->departure_scroll_px = max_scroll;
+  state->visible_start = state->departure_scroll_px /
+                         state->departure_row_height;
 }
 
 void app_state_set_departures(AppState *state, const Departure *departures,
@@ -40,7 +57,8 @@ void app_state_set_departures(AppState *state, const Departure *departures,
   state->data_source = source;
   state->last_updated = updated;
   if (state->selected >= count) state->selected = count - 1;
-  app_state_update_visible_start(state);
+  if (state->touch_mode) app_state_clamp_departure_scroll(state);
+  else app_state_update_visible_start(state);
 }
 
 void app_state_move_departure(AppState *state, int delta) {
@@ -94,6 +112,8 @@ void app_state_set_route(AppState *state, const RouteStop *stops, int count,
   if (boarding_index >= count) boarding_index = count ? count - 1 : 0;
   state->route_boarding_index = boarding_index;
   state->route_selected = boarding_index;
+  state->route_scroll_px = app_state_route_window_start(
+    state, ROUTE_VISIBLE_ROWS) * ROUTE_ROW_HEIGHT;
 }
 
 void app_state_move_route(AppState *state, int delta) {
@@ -113,4 +133,45 @@ int app_state_route_window_start(const AppState *state, int visible_rows) {
     start = state->route_count - visible_rows;
   if (start < 0) start = 0;
   return start;
+}
+
+bool app_state_follow_route(AppState *state, int visible_rows, int32_t now) {
+  if (!state->route_auto_follow) {
+    if (!state->route_follow_resume_at || now < state->route_follow_resume_at)
+      return false;
+    state->route_auto_follow = true;
+    state->route_follow_resume_at = 0;
+  }
+  if (!state->route_count) return false;
+  int boarding = state->route_boarding_index;
+  if (boarding < 0 || boarding >= state->route_count) return false;
+  if (now < state->route_stops[boarding].estimated) return false;
+
+  int target = state->route_count - 1;
+  for (int index = boarding; index < state->route_count; index++) {
+    if (state->route_stops[index].estimated >= now) {
+      target = index;
+      break;
+    }
+  }
+
+  int start = target - 2;
+  if (start < 0) start = 0;
+  if (visible_rows > state->route_count) visible_rows = state->route_count;
+  if (start > state->route_count - visible_rows)
+    start = state->route_count - visible_rows;
+  if (start < 0) start = 0;
+  int scroll = start * ROUTE_ROW_HEIGHT;
+  bool changed = scroll != state->route_scroll_px;
+  if (!state->touch_mode && state->route_selected != target) {
+    state->route_selected = target;
+    changed = true;
+  }
+  state->route_scroll_px = scroll;
+  return changed;
+}
+
+void app_state_pause_route_follow(AppState *state, int32_t now) {
+  state->route_auto_follow = false;
+  state->route_follow_resume_at = now + ROUTE_FOLLOW_PAUSE_SECONDS;
 }

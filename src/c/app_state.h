@@ -11,6 +11,10 @@
 #define PICKER_COUNT (STATION_COUNT + 1)
 #define PICKER_VISIBLE_ROWS 5
 #define ROUTE_VISIBLE_ROWS 4
+#define DEPARTURE_ROW_HEIGHT 50
+#define PICKER_ROW_HEIGHT 36
+#define ROUTE_ROW_HEIGHT 32
+#define ROUTE_FOLLOW_PAUSE_SECONDS 60
 
 typedef enum {
   SCREEN_DEPARTURES,
@@ -63,7 +67,11 @@ typedef struct {
   int selected;
   int visible_start;
   int departure_visible_rows;
+  int departure_row_height;
+  int departure_scroll_px;
   int picker_selected;
+  int picker_row_height;
+  int picker_scroll_px;
   Departure active_departure;
   int active_station;
   DataSource active_data_source;
@@ -73,6 +81,10 @@ typedef struct {
   int route_count;
   int route_boarding_index;
   int route_selected;
+  int route_scroll_px;
+  bool route_auto_follow;
+  int32_t route_follow_resume_at;
+  bool touch_mode;
   bool nearest_resolved;
   bool phone_connected;
   int32_t last_updated;
@@ -92,3 +104,6 @@ void app_state_set_route(AppState *state, const RouteStop *stops, int count,
                          int boarding_index);
 void app_state_move_route(AppState *state, int delta);
 int app_state_route_window_start(const AppState *state, int visible_rows);
+void app_state_clamp_departure_scroll(AppState *state);
+bool app_state_follow_route(AppState *state, int visible_rows, int32_t now);
+void app_state_pause_route_follow(AppState *state, int32_t now);

@@ -6,7 +6,7 @@
 - **Category:** Daily
 - **Website:** https://caltrain.app/pebble
 - **Source:** https://github.com/Nicell/caltrain-app-pebble
-- **Version:** 1.0.0
+- **Version:** 1.1.0
 
 ## Description
 
@@ -18,7 +18,7 @@ When connected to your phone, the app can use a one-shot location lookup to sele
 
 The app is also designed to remain useful when your phone or internet is unavailable. It remembers your last station, retains still-upcoming live results, and stores a compact Caltrain timetable directly on the watch. Offline departures are clearly labeled as scheduled rather than real-time.
 
-Designed first for Pebble Round 2, with a tailored two-row layout for Pebble Time 2. Refreshes are intentionally conservative for battery life.
+Designed first for Pebble Round 2, with a tailored three-row layout for Pebble Time 2. Refreshes are intentionally conservative for battery life.
 
 No accounts, ads, analytics, or background location tracking. Raw location is not stored or sent to Caltrain.app.
 
@@ -26,7 +26,7 @@ Unofficial community app. Not affiliated with or endorsed by Caltrain. Data prov
 
 ## Release notes
 
-Initial release with live departures, automatic or preferred station selection, train overview and route timeline, full touch/button controls, and an on-watch offline schedule fallback for Round 2 and Time 2.
+Touch scrolling now follows your finger and settles naturally based on swipe velocity, while hardware-button navigation remains fully supported. The route timeline can passively follow a train's progress and resumes automatically after manual browsing. This release also refines boarding markers, tap targets, clipping and progress indicators, and expands Time 2 to three departure rows and five station-picker rows.
 
 ## Asset checklist
 

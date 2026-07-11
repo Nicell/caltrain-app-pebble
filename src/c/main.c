@@ -13,20 +13,47 @@
 #define RETRY_INITIAL_MS (30 * 1000)
 #define REQUEST_TIMEOUT_MS (15 * 1000)
 #define SWIPE_MIN_PX 18
+#define DRAG_LOCK_PX 8
+#define SPRING_FRAME_MS 16
+#define SPRING_PROJECT_MS 120
+#define SPRING_STIFFNESS 256
+#define SPRING_DAMPING 32
+#define SPRING_SETTLE_POSITION_Q8 128
+#define SPRING_SETTLE_VELOCITY_Q8 (6 * 256)
+#define SPRING_MAX_MS 600
+#define SPRING_MAX_VELOCITY 1200
+
+typedef enum {
+  TOUCH_AXIS_NONE,
+  TOUCH_AXIS_HORIZONTAL,
+  TOUCH_AXIS_VERTICAL
+} TouchAxis;
 
 static Window *s_windows[SCREEN_COUNT];
 static Layer *s_layers[SCREEN_COUNT];
 static AppTimer *s_refresh_timer;
 static AppTimer *s_request_timeout;
+static AppTimer *s_scroll_timer;
+static AppTimer *s_route_follow_timer;
 static AppState s_state;
 static ScheduleStore s_schedule;
 static UiLayout s_layout;
 static GPoint s_touch_down;
+static GPoint s_touch_last;
 static bool s_touch_active;
+static bool s_touch_suppressed;
+static TouchAxis s_touch_axis;
 static uint32_t s_touch_down_at;
+static uint32_t s_touch_last_at;
+static int s_touch_velocity;
 static uint32_t s_backlight_on_at;
 static bool s_companion_ready;
 static uint32_t s_retry_ms = RETRY_INITIAL_MS;
+static int32_t s_spring_position_q8;
+static int32_t s_spring_velocity_q8;
+static int32_t s_spring_target_q8;
+static uint32_t s_spring_last_at;
+static uint32_t s_spring_started_at;
 
 typedef struct {
   ScreenId screen;
@@ -41,6 +68,34 @@ static void mark_dirty(void) {
 static void mark_screen_dirty(ScreenId screen) {
   if ((unsigned)screen < SCREEN_COUNT && s_layers[screen])
     layer_mark_dirty(s_layers[screen]);
+}
+
+static void schedule_route_follow_resume(void);
+
+static void route_follow_resume_callback(void *context) {
+  (void)context;
+  s_route_follow_timer = NULL;
+  int32_t now = (int32_t)time(NULL);
+  if (s_state.screen != SCREEN_ROUTE || s_state.route_auto_follow) return;
+  if (now < s_state.route_follow_resume_at) {
+    schedule_route_follow_resume();
+    return;
+  }
+  app_state_follow_route(&s_state, s_layout.route_visible_rows, now);
+  mark_dirty();
+}
+
+static void schedule_route_follow_resume(void) {
+  if (s_route_follow_timer) {
+    app_timer_cancel(s_route_follow_timer);
+    s_route_follow_timer = NULL;
+  }
+  if (s_state.screen != SCREEN_ROUTE || s_state.route_auto_follow ||
+      !s_state.route_follow_resume_at) return;
+  int32_t remaining = s_state.route_follow_resume_at - (int32_t)time(NULL);
+  uint32_t delay = remaining > 0 ? (uint32_t)remaining * 1000 : 1;
+  s_route_follow_timer = app_timer_register(
+    delay, route_follow_resume_callback, NULL);
 }
 
 static void cancel_refresh_timer(void) {
@@ -281,6 +336,7 @@ static void apply_station_choice(void) {
   s_state.screen = SCREEN_DEPARTURES;
   s_state.selected = -1;
   s_state.visible_start = 0;
+  s_state.departure_scroll_px = 0;
   load_best_departures();
   request_departures();
   mark_dirty();
@@ -302,6 +358,7 @@ static void handle_action(ScreenId previous, ScreenAction action) {
   }
   ScreenId next = s_state.screen;
   if (next == previous) return;
+  schedule_route_follow_resume();
   mark_screen_dirty(previous);
   mark_screen_dirty(next);
   if (screen_depth(next) > screen_depth(previous))
@@ -314,6 +371,7 @@ static void move_selection(int delta) {
   ScreenId previous = s_state.screen;
   const Screen *screen = screens_current(&s_state);
   handle_action(previous, screen->move(&s_state, delta));
+  schedule_route_follow_resume();
   mark_dirty();
 }
 
@@ -334,8 +392,9 @@ static void go_back(void) {
 static void tap_at(int x, int y) {
   ScreenId previous = s_state.screen;
   const Screen *screen = screens_current(&s_state);
-  handle_action(previous,
-                screen->tap(&s_state, &s_layout, GPoint(x, y)));
+  ScreenAction action = screen->tap(&s_state, &s_layout, GPoint(x, y));
+  schedule_route_follow_resume();
+  handle_action(previous, action);
   mark_dirty();
 }
 
@@ -346,8 +405,89 @@ static uint32_t clock_ms(void) {
   return (uint32_t)seconds * 1000 + milliseconds;
 }
 
+static void cancel_scroll_animation(void) {
+  if (!s_scroll_timer) return;
+  app_timer_cancel(s_scroll_timer);
+  s_scroll_timer = NULL;
+}
+
+static void scroll_animation_callback(void *context) {
+  (void)context;
+  s_scroll_timer = NULL;
+  uint32_t now = clock_ms();
+  uint32_t dt = now - s_spring_last_at;
+  if (dt < 8) dt = 8;
+  if (dt > 32) dt = 32;
+  s_spring_last_at = now;
+
+  int32_t error_q8 = s_spring_position_q8 - s_spring_target_q8;
+  int32_t acceleration_q8 = -SPRING_STIFFNESS * error_q8 -
+                            SPRING_DAMPING * s_spring_velocity_q8;
+  s_spring_velocity_q8 +=
+    (int32_t)((int64_t)acceleration_q8 * dt / 1000);
+  s_spring_position_q8 +=
+    (int32_t)((int64_t)s_spring_velocity_q8 * dt / 1000);
+
+  screens_set_scroll(&s_state, &s_layout,
+                     (s_spring_position_q8 + 128) / 256);
+  mark_dirty();
+
+  int32_t absolute_error = error_q8 < 0 ? -error_q8 : error_q8;
+  int32_t absolute_velocity = s_spring_velocity_q8 < 0 ?
+                              -s_spring_velocity_q8 : s_spring_velocity_q8;
+  if ((absolute_error <= SPRING_SETTLE_POSITION_Q8 &&
+       absolute_velocity <= SPRING_SETTLE_VELOCITY_Q8) ||
+      now - s_spring_started_at >= SPRING_MAX_MS) {
+    screens_set_scroll(&s_state, &s_layout, s_spring_target_q8 / 256);
+    mark_dirty();
+    return;
+  }
+  s_scroll_timer = app_timer_register(SPRING_FRAME_MS,
+                                      scroll_animation_callback, NULL);
+}
+
+static void start_scroll_animation(int velocity) {
+  cancel_scroll_animation();
+  int row_height = screens_scroll_row_height(&s_state);
+  if (!row_height) return;
+  if (velocity > SPRING_MAX_VELOCITY) velocity = SPRING_MAX_VELOCITY;
+  if (velocity < -SPRING_MAX_VELOCITY) velocity = -SPRING_MAX_VELOCITY;
+  int position = screens_scroll_position(&s_state);
+  int projected = position + velocity * SPRING_PROJECT_MS / 1000;
+  int target = ((projected + row_height / 2) / row_height) * row_height;
+  int limit = screens_scroll_limit(&s_state, &s_layout);
+  if (target < 0) target = 0;
+  if (target > limit) target = limit;
+
+  s_spring_position_q8 = position * 256;
+  s_spring_velocity_q8 = velocity * 256;
+  s_spring_target_q8 = target * 256;
+  s_spring_last_at = clock_ms();
+  s_spring_started_at = s_spring_last_at;
+  if (position == target && abs(velocity) <= 6) {
+    screens_set_scroll(&s_state, &s_layout, target);
+    mark_dirty();
+    return;
+  }
+  s_scroll_timer = app_timer_register(SPRING_FRAME_MS,
+                                      scroll_animation_callback, NULL);
+}
+
+static void update_touch_velocity(int delta, uint32_t now) {
+  uint32_t dt = now - s_touch_last_at;
+  if (!delta || !dt) return;
+  int instantaneous = delta * 1000 / (int)dt;
+  s_touch_velocity = s_touch_velocity ?
+                     (s_touch_velocity * 2 + instantaneous) / 3 :
+                     instantaneous;
+}
+
 static void backlight_handler(bool on) {
-  if (on) s_backlight_on_at = clock_ms();
+  if (!on) return;
+  s_backlight_on_at = clock_ms();
+  if (s_touch_active &&
+      (int32_t)(s_backlight_on_at - s_touch_down_at) >= -150)
+    s_touch_suppressed = true;
 }
 
 static bool touch_woke_backlight(uint32_t liftoff_at) {
@@ -361,21 +501,72 @@ static bool touch_woke_backlight(uint32_t liftoff_at) {
 static void touch_handler(const TouchEvent *event, void *context) {
   (void)context;
   if (event->type == TouchEvent_Touchdown) {
+    cancel_scroll_animation();
     s_touch_down = GPoint(event->x, event->y);
+    s_touch_last = s_touch_down;
     s_touch_down_at = clock_ms();
+    s_touch_last_at = s_touch_down_at;
+    s_touch_velocity = 0;
     s_touch_active = true;
+    s_touch_suppressed = false;
+    s_touch_axis = TOUCH_AXIS_NONE;
+  } else if (event->type == TouchEvent_PositionUpdate && s_touch_active) {
+    if (s_touch_suppressed) {
+      s_touch_last = GPoint(event->x, event->y);
+      return;
+    }
+    int total_dx = event->x - s_touch_down.x;
+    int total_dy = event->y - s_touch_down.y;
+    if (s_touch_axis == TOUCH_AXIS_NONE &&
+        (abs(total_dx) >= DRAG_LOCK_PX || abs(total_dy) >= DRAG_LOCK_PX)) {
+      s_touch_axis = abs(total_dx) > abs(total_dy) ?
+                     TOUCH_AXIS_HORIZONTAL : TOUCH_AXIS_VERTICAL;
+    }
+    if (s_touch_axis == TOUCH_AXIS_VERTICAL) {
+      int delta = s_touch_last.y - event->y;
+      uint32_t now = clock_ms();
+      update_touch_velocity(delta, now);
+      if (delta && s_state.screen == SCREEN_ROUTE) {
+        app_state_pause_route_follow(&s_state, (int32_t)time(NULL));
+        schedule_route_follow_resume();
+      }
+      if (delta && screens_scroll_by(&s_state, &s_layout, delta)) mark_dirty();
+      s_touch_last_at = now;
+    }
+    s_touch_last = GPoint(event->x, event->y);
   } else if (event->type == TouchEvent_Liftoff && s_touch_active) {
     uint32_t liftoff_at = clock_ms();
     int dx = event->x - s_touch_down.x;
     int dy = event->y - s_touch_down.y;
     s_touch_active = false;
-    if (touch_woke_backlight(liftoff_at)) return;
-    if (abs(dx) < SWIPE_MIN_PX && abs(dy) < SWIPE_MIN_PX)
-      tap_at(event->x, event->y);
-    else if (abs(dx) > abs(dy)) {
-      if (dx < 0) activate(); else go_back();
+    if (s_touch_suppressed || touch_woke_backlight(liftoff_at)) return;
+    if (s_touch_axis == TOUCH_AXIS_VERTICAL ||
+        (abs(dy) >= SWIPE_MIN_PX && abs(dy) > abs(dx))) {
+      if (s_state.screen == SCREEN_ROUTE) {
+        app_state_pause_route_follow(&s_state, (int32_t)time(NULL));
+        schedule_route_follow_resume();
+      }
+      if (s_touch_axis == TOUCH_AXIS_NONE) {
+        screens_scroll_by(&s_state, &s_layout, -dy);
+        uint32_t duration = liftoff_at - s_touch_down_at;
+        if (duration) s_touch_velocity = -dy * 1000 / (int)duration;
+      } else {
+        int final_delta = s_touch_last.y - event->y;
+        update_touch_velocity(final_delta, liftoff_at);
+        if (final_delta)
+          screens_scroll_by(&s_state, &s_layout, final_delta);
+      }
+      start_scroll_animation(s_touch_velocity);
+    } else if (s_touch_axis == TOUCH_AXIS_HORIZONTAL ||
+               (abs(dx) >= SWIPE_MIN_PX && abs(dx) > abs(dy))) {
+      screens_enter_touch_mode(&s_state);
+      if (dx < -SWIPE_MIN_PX)
+        tap_at(s_touch_down.x, s_touch_down.y);
+      else if (dx > SWIPE_MIN_PX)
+        go_back();
     } else {
-      move_selection(dy < 0 ? 1 : -1);
+      screens_enter_touch_mode(&s_state);
+      tap_at(event->x, event->y);
     }
   }
 }
@@ -383,24 +574,31 @@ static void touch_handler(const TouchEvent *event, void *context) {
 static void up_click(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer;
   (void)context;
+  cancel_scroll_animation();
+  screens_enter_button_mode(&s_state);
   move_selection(-1);
 }
 
 static void down_click(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer;
   (void)context;
+  cancel_scroll_animation();
+  screens_enter_button_mode(&s_state);
   move_selection(1);
 }
 
 static void select_click(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer;
   (void)context;
+  cancel_scroll_animation();
+  screens_enter_button_mode(&s_state);
   activate();
 }
 
 static void back_click(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer;
   (void)context;
+  cancel_scroll_animation();
   go_back();
 }
 
@@ -415,6 +613,7 @@ static void click_config_provider(void *context) {
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
   (void)tick_time;
   (void)units_changed;
+  int32_t now = (int32_t)time(NULL);
   if (s_state.screen == SCREEN_DEPARTURES) {
     if (s_state.data_source == DATA_SOURCE_SCHEDULE) {
       apply_schedule();
@@ -422,7 +621,7 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
                s_state.data_source == DATA_SOURCE_CACHED_LIVE) {
       Departure upcoming[MAX_DEPARTURES];
       int count = 0;
-      int32_t cutoff = (int32_t)time(NULL) - 120;
+      int32_t cutoff = now - 120;
       for (int index = 0; index < s_state.departure_count; index++) {
         if (s_state.departures[index].departure >= cutoff)
           upcoming[count++] = s_state.departures[index];
@@ -432,6 +631,8 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
       app_state_set_departures(&s_state, upcoming, count, source, updated);
       if (!count) apply_schedule();
     }
+  } else if (s_state.screen == SCREEN_ROUTE) {
+    app_state_follow_route(&s_state, s_layout.route_visible_rows, now);
   }
   mark_dirty();
 }
@@ -459,6 +660,8 @@ static void init(void) {
     if (screen == SCREEN_DEPARTURES) {
       s_layout = ui_layout_make(layer_get_bounds(root));
       s_state.departure_visible_rows = s_layout.departure_visible_rows;
+      s_state.departure_row_height = s_layout.departure_row_height;
+      s_state.picker_row_height = s_layout.picker_row_height;
       app_state_update_visible_start(&s_state);
     }
     s_layers[screen] = layer_create_with_data(layer_get_bounds(root),
@@ -490,6 +693,8 @@ static void deinit(void) {
   tick_timer_service_unsubscribe();
   cancel_refresh_timer();
   cancel_request_timeout();
+  cancel_scroll_animation();
+  if (s_route_follow_timer) app_timer_cancel(s_route_follow_timer);
   schedule_store_deinit(&s_schedule);
   ui_deinit();
   for (ScreenId screen = SCREEN_DEPARTURES; screen < SCREEN_COUNT; screen++) {

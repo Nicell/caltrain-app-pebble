@@ -30,12 +30,12 @@ The watch requests live data on launch, station change, and reconnection, then a
 
 | Action | Touch | Button |
 | --- | --- | --- |
-| Previous item | Swipe down | Up |
-| Next item | Swipe up | Down |
-| Open / choose | Tap or swipe left | Select |
+| Scroll earlier | Drag down | Up |
+| Scroll later | Drag up | Down |
+| Open / choose | Tap or swipe left on an item | Select |
 | Back / exit | Swipe right | Back |
 
-On the departures screen, move above the first train to select the station header. Open it to choose a preferred station or return to automatic nearest-station selection.
+Touch scroll follows the finger and snaps cleanly to rows. Touch input hides the button-focus highlight; pressing Up, Down, or Select restores it automatically. On the departures screen, tap the fixed station header to choose a preferred station or return to automatic nearest-station selection.
 
 ## Build and test
 
@@ -68,7 +68,7 @@ Networking and location require the paired phone's PebbleKit JS bridge. The watc
 
 ## Implementation
 
-The production watch code is native C. It uses one Pebble `Window` per screen so PebbleOS owns transitions and input routing. The current build uses about 16 KB of static RAM on both platforms.
+The production watch code is native C. It uses one Pebble `Window` per screen so PebbleOS owns transitions and input routing. The current build has a total RAM footprint of about 20 KB on both platforms.
 
 The watch sends its station request and timetable version over AppMessage. PebbleKit JS performs the one-shot phone location lookup, fetches the Caltrain.app live payload, filters it to at most ten upcoming departures, and returns a compact response. It separately compacts the full standard schedule into a deduplicated network-wide binary timetable of roughly 8 KB.
 

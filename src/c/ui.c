@@ -51,26 +51,44 @@ UiLayout ui_layout_make(GRect bounds) {
   int width = bounds.size.w;
   int height = bounds.size.h;
   layout.clock = GRect(0, PBL_IF_ROUND_ELSE(3, 1), width, 30);
-  layout.footer = GRect(PBL_IF_ROUND_ELSE(38, 8), height - 29,
+  layout.footer = GRect(PBL_IF_ROUND_ELSE(38, 8),
+                        height - PBL_IF_ROUND_ELSE(29, 26),
                         width - PBL_IF_ROUND_ELSE(76, 16), 24);
-  layout.header = GRect(PBL_IF_ROUND_ELSE(38, 10), 34,
-                        width - PBL_IF_ROUND_ELSE(76, 20), 43);
+  layout.header = GRect(PBL_IF_ROUND_ELSE(38, 10),
+                        PBL_IF_ROUND_ELSE(34, 23),
+                        width - PBL_IF_ROUND_ELSE(76, 20),
+                        PBL_IF_ROUND_ELSE(43, 40));
   int departure_x = PBL_IF_ROUND_ELSE(28, 8);
   int departure_width = width - departure_x * 2;
-  layout.departure_visible_rows = PBL_IF_ROUND_ELSE(3, 2);
+  layout.departure_visible_rows = 3;
+  layout.departure_row_height = PBL_IF_ROUND_ELSE(DEPARTURE_ROW_HEIGHT, 46);
+  int departure_y = PBL_IF_ROUND_ELSE(78, 64);
+  layout.departure_viewport = GRect(
+    0, departure_y, width,
+    layout.departure_visible_rows * layout.departure_row_height);
   for (int row = 0; row < 3; row++)
-    layout.departure_rows[row] = GRect(departure_x, 78 + row * 50,
-                                       departure_width, 50);
+    layout.departure_rows[row] = GRect(
+      departure_x, departure_y + row * layout.departure_row_height,
+      departure_width, layout.departure_row_height);
   int picker_x = PBL_IF_ROUND_ELSE(40, 8);
-  layout.picker_visible_rows = PBL_IF_ROUND_ELSE(5, 4);
+  layout.picker_visible_rows = PICKER_VISIBLE_ROWS;
+  layout.picker_row_height = PBL_IF_ROUND_ELSE(PICKER_ROW_HEIGHT, 32);
+  int picker_y = PBL_IF_ROUND_ELSE(44, 38);
+  layout.picker_viewport = GRect(
+    0, picker_y, width,
+    layout.picker_visible_rows * layout.picker_row_height);
   for (int row = 0; row < PICKER_VISIBLE_ROWS; row++)
-    layout.picker_rows[row] = GRect(picker_x, 44 + row * 36,
-                                    width - picker_x * 2, 36);
+    layout.picker_rows[row] = GRect(
+      picker_x, picker_y + row * layout.picker_row_height,
+      width - picker_x * 2, layout.picker_row_height);
   int route_x = PBL_IF_ROUND_ELSE(30, 5);
   layout.route_visible_rows = PBL_IF_ROUND_ELSE(4, 3);
+  layout.route_viewport = GRect(
+    0, 93, width, layout.route_visible_rows * ROUTE_ROW_HEIGHT);
   for (int row = 0; row < ROUTE_VISIBLE_ROWS; row++)
-    layout.route_rows[row] = GRect(route_x, 93 + row * 32,
-                                   width - route_x * 2, 32);
+    layout.route_rows[row] = GRect(
+      route_x, 93 + row * ROUTE_ROW_HEIGHT,
+      width - route_x * 2, ROUTE_ROW_HEIGHT);
   return layout;
 }
 
@@ -80,27 +98,40 @@ static bool point_in_rect(GPoint point, GRect rect) {
          point.y < rect.origin.y + rect.size.h;
 }
 
-int ui_departure_hit(const UiLayout *layout, GPoint point) {
-  GRect station_target = GRect(0, layout->header.origin.y - 4,
+int ui_departure_hit(const UiLayout *layout, const AppState *state,
+                     GPoint point) {
+  GRect station_target = GRect(
+                               0, layout->header.origin.y +
+                                  PBL_IF_ROUND_ELSE(-4, 0),
                                layout->bounds.size.w,
                                layout->header.size.h + 13);
   if (point_in_rect(point, station_target)) return -1;
-  for (int row = 0; row < layout->departure_visible_rows; row++)
-    if (point_in_rect(point, layout->departure_rows[row])) return row;
+  if (point_in_rect(point, layout->departure_viewport)) {
+    int content_y = point.y - layout->departure_viewport.origin.y +
+                    state->departure_scroll_px;
+    int index = content_y / layout->departure_row_height;
+    if (index >= 0 && index < state->departure_count) return index;
+  }
   return -2;
 }
 
-int ui_picker_hit(const UiLayout *layout, GPoint point) {
-  for (int row = 0; row < layout->picker_visible_rows; row++)
-    if (point.y >= layout->picker_rows[row].origin.y &&
-        point.y < layout->picker_rows[row].origin.y +
-                  layout->picker_rows[row].size.h) return row;
+int ui_picker_hit(const UiLayout *layout, const AppState *state, GPoint point) {
+  if (point_in_rect(point, layout->picker_viewport)) {
+    int content_y = point.y - layout->picker_viewport.origin.y +
+                    state->picker_scroll_px;
+    int index = content_y / layout->picker_row_height;
+    if (index >= 0 && index < PICKER_COUNT) return index;
+  }
   return -1;
 }
 
-int ui_route_hit(const UiLayout *layout, GPoint point) {
-  for (int row = 0; row < layout->route_visible_rows; row++)
-    if (point_in_rect(point, layout->route_rows[row])) return row;
+int ui_route_hit(const UiLayout *layout, const AppState *state, GPoint point) {
+  if (point_in_rect(point, layout->route_viewport)) {
+    int content_y = point.y - layout->route_viewport.origin.y +
+                    state->route_scroll_px;
+    int index = content_y / ROUTE_ROW_HEIGHT;
+    if (index >= 0 && index < state->route_count) return index;
+  }
   return -1;
 }
 
@@ -115,6 +146,25 @@ static void draw_line(GContext *ctx, GColor color, GPoint from, GPoint to) {
   graphics_context_set_stroke_color(ctx, color);
   graphics_context_set_stroke_width(ctx, 1);
   graphics_draw_line(ctx, from, to);
+}
+
+static void clear_outside_list(GContext *ctx, const UiLayout *layout,
+                               GRect viewport) {
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  graphics_fill_rect(ctx, GRect(0, 0, layout->bounds.size.w,
+                                viewport.origin.y), 0, GCornerNone);
+  int bottom = viewport.origin.y + viewport.size.h;
+  graphics_fill_rect(ctx, GRect(0, bottom, layout->bounds.size.w,
+                                layout->bounds.size.h - bottom),
+                     0, GCornerNone);
+}
+
+static int scroll_progress(int scroll_px, int count, int visible_rows,
+                           int row_height) {
+  if (count <= 0) return 0;
+  int maximum = (count - visible_rows) * row_height;
+  if (maximum <= 0) return count;
+  return 1 + (scroll_px * (count - 1) + maximum / 2) / maximum;
 }
 
 static void format_time(int32_t timestamp, char *buffer, size_t size) {
@@ -170,13 +220,17 @@ static const char *compact_station_name(uint8_t station) {
   return route_station_name(station);
 }
 
-static void draw_chrome(GContext *ctx, const UiLayout *layout, int32_t now) {
-  graphics_context_set_fill_color(ctx, GColorWhite);
-  graphics_fill_rect(ctx, layout->bounds, 0, GCornerNone);
+static void draw_clock(GContext *ctx, const UiLayout *layout, int32_t now) {
   char text[12];
   format_time(now, text, sizeof(text));
   draw_text(ctx, text, s_theme.body, GColorBlack, layout->clock,
             GTextAlignmentCenter);
+}
+
+static void draw_chrome(GContext *ctx, const UiLayout *layout, int32_t now) {
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  graphics_fill_rect(ctx, layout->bounds, 0, GCornerNone);
+  draw_clock(ctx, layout, now);
 }
 
 static void draw_location_pin(GContext *ctx, GPoint center, GColor color) {
@@ -243,7 +297,7 @@ static void format_status(const AppState *state, char *text, size_t size) {
 static void draw_station_header(GContext *ctx, const AppState *state,
                                 const UiLayout *layout) {
   GRect rect = layout->header;
-  bool focused = state->selected < 0;
+  bool focused = !state->touch_mode && state->selected < 0;
   int pin_x = rect.origin.x + PBL_IF_ROUND_ELSE(21, 14);
   draw_location_pin(ctx, GPoint(pin_x, rect.origin.y + 21),
                     focused ? GColorRed : GColorBlack);
@@ -260,34 +314,40 @@ static void draw_station_header(GContext *ctx, const AppState *state,
 }
 
 static void draw_departure_row(GContext *ctx, const AppState *state,
-                               const UiLayout *layout, int index, int row,
+                               const UiLayout *layout, int index, GRect rect,
                                int32_t now) {
-  GRect rect = layout->departure_rows[row];
   const Departure *departure = &state->departures[index];
-  bool focused = state->selected == index;
+  bool focused = !state->touch_mode && state->selected == index;
   char text[48];
   format_compact_time(departure->departure, text, sizeof(text));
   draw_text(ctx, text, s_theme.time, focused ? GColorRed : GColorBlack,
-            GRect(rect.origin.x + 4, rect.origin.y + 6, 82, 38),
+            GRect(rect.origin.x + 4,
+                  rect.origin.y + PBL_IF_ROUND_ELSE(6, 4), 82, 38),
             GTextAlignmentLeft);
-  int metadata_x = rect.origin.x + PBL_IF_ROUND_ELSE(68, 68);
+  int metadata_x = rect.origin.x + PBL_IF_ROUND_ELSE(68, 65);
   int countdown_x = layout->bounds.size.w - PBL_IF_ROUND_ELSE(65, 46);
   bool northbound = departure->destination < state->station;
   const char *direction = northbound ? "NB" : "SB";
   int destination_x = metadata_x + PBL_IF_ROUND_ELSE(16, 12);
   int destination_width = countdown_x - destination_x - 4;
-  draw_train_arrow(ctx, GPoint(metadata_x + 3, rect.origin.y + 25), northbound,
+  draw_train_arrow(ctx,
+                   GPoint(metadata_x + 3,
+                          rect.origin.y + PBL_IF_ROUND_ELSE(25, 23)),
+                   northbound,
                    GColorRed);
   draw_text(ctx, compact_station_name(departure->destination), s_theme.body,
             GColorBlack,
-            GRect(destination_x, rect.origin.y, destination_width, 31),
+            GRect(destination_x,
+                  rect.origin.y + PBL_IF_ROUND_ELSE(0, 1),
+                  destination_width, 31),
             GTextAlignmentLeft);
   const char *type = row_train_type(
     departure->type, PBL_IF_ROUND_ELSE(false, true));
   snprintf(text, sizeof(text), "%s %s #%ld", direction, type,
            (long)departure->number);
   draw_text(ctx, text, s_theme.tiny, GColorBlack,
-            GRect(destination_x, rect.origin.y + 25,
+            GRect(destination_x,
+                  rect.origin.y + PBL_IF_ROUND_ELSE(25, 25),
                   destination_width, 20), GTextAlignmentLeft);
   int minutes = (departure->departure - now + 59) / 60;
   if (minutes < 0) minutes = 0;
@@ -296,27 +356,36 @@ static void draw_departure_row(GContext *ctx, const AppState *state,
                          s_theme.small_bold;
   draw_text(ctx, text, countdown_font,
             minutes <= 5 ? GColorRed : GColorBlack,
-            GRect(countdown_x, rect.origin.y + 6, 40, 32),
+            GRect(countdown_x,
+                  rect.origin.y + PBL_IF_ROUND_ELSE(6, 4), 40, 32),
             GTextAlignmentRight);
-  if (row < 2)
-    draw_line(ctx, GColorLightGray,
-              GPoint(0, rect.origin.y + rect.size.h),
-              GPoint(layout->bounds.size.w, rect.origin.y + rect.size.h));
+  draw_line(ctx, GColorLightGray,
+            GPoint(0, rect.origin.y + rect.size.h),
+            GPoint(layout->bounds.size.w, rect.origin.y + rect.size.h));
 }
 
 void ui_draw_departures(GContext *ctx, const AppState *state,
                         const UiLayout *layout, int32_t now) {
   draw_chrome(ctx, layout, now);
+  int start = state->departure_scroll_px / layout->departure_row_height;
+  int offset = state->departure_scroll_px % layout->departure_row_height;
+  int visible_count = state->departure_count - start;
+  int draw_rows = layout->departure_visible_rows + (offset ? 1 : 0);
+  if (visible_count > draw_rows) visible_count = draw_rows;
+  for (int row = 0; row < visible_count; row++) {
+    GRect rect = layout->departure_rows[0];
+    rect.origin.y += row * layout->departure_row_height - offset;
+    draw_departure_row(ctx, state, layout, start + row, rect, now);
+  }
+  clear_outside_list(ctx, layout, layout->departure_viewport);
+  draw_clock(ctx, layout, now);
   draw_station_header(ctx, state, layout);
-  int visible_count = state->departure_count - state->visible_start;
-  if (visible_count > layout->departure_visible_rows)
-    visible_count = layout->departure_visible_rows;
-  for (int row = 0; row < visible_count; row++)
-    draw_departure_row(ctx, state, layout, state->visible_start + row, row, now);
   if (!visible_count) {
+    int empty_inset = PBL_IF_ROUND_ELSE(30, 8);
     draw_text(ctx, state->sync_state == SYNC_REQUESTING ? "Loading trains..." :
               "No upcoming trains", s_theme.body_bold, GColorBlack,
-              GRect(30, 116, layout->bounds.size.w - 60, 32),
+              GRect(empty_inset, 116,
+                    layout->bounds.size.w - empty_inset * 2, 32),
               GTextAlignmentCenter);
     draw_text(ctx, STATION_NAMES[state->station], s_theme.small, GColorDarkGray,
               GRect(35, 148, layout->bounds.size.w - 70, 25),
@@ -330,14 +399,15 @@ void ui_draw_departures(GContext *ctx, const AppState *state,
 void ui_draw_station_picker(GContext *ctx, const AppState *state,
                             const UiLayout *layout, int32_t now) {
   draw_chrome(ctx, layout, now);
-  draw_line(ctx, GColorLightGray, GPoint(0, 44),
-            GPoint(layout->bounds.size.w, 44));
-  int start = app_state_picker_window_start(state,
-                                            layout->picker_visible_rows);
-  for (int row = 0; row < layout->picker_visible_rows; row++) {
+  int start = state->picker_scroll_px / layout->picker_row_height;
+  int offset = state->picker_scroll_px % layout->picker_row_height;
+  int draw_rows = layout->picker_visible_rows + (offset ? 1 : 0);
+  for (int row = 0; row < draw_rows; row++) {
     int index = start + row;
-    GRect rect = layout->picker_rows[row];
-    bool focused = index == state->picker_selected;
+    if (index >= PICKER_COUNT) break;
+    GRect rect = layout->picker_rows[0];
+    rect.origin.y += row * layout->picker_row_height - offset;
+    bool focused = !state->touch_mode && index == state->picker_selected;
     const char *label = index == 0 ? "Use nearest" : STATION_NAMES[index - 1];
     draw_text(ctx, label, focused ? s_theme.body_bold : s_theme.body,
               focused ? GColorRed : GColorBlack,
@@ -354,9 +424,16 @@ void ui_draw_station_picker(GContext *ctx, const AppState *state,
               GPoint(0, rect.origin.y + rect.size.h),
               GPoint(layout->bounds.size.w, rect.origin.y + rect.size.h));
   }
+  clear_outside_list(ctx, layout, layout->picker_viewport);
+  draw_clock(ctx, layout, now);
+  draw_line(ctx, GColorLightGray,
+            GPoint(0, layout->picker_viewport.origin.y),
+            GPoint(layout->bounds.size.w, layout->picker_viewport.origin.y));
   char footer[20];
-  snprintf(footer, sizeof(footer), "%d / %d", state->picker_selected + 1,
-           PICKER_COUNT);
+  int position = state->touch_mode ? scroll_progress(
+    state->picker_scroll_px, PICKER_COUNT, layout->picker_visible_rows,
+    layout->picker_row_height) : state->picker_selected + 1;
+  snprintf(footer, sizeof(footer), "%d / %d", position, PICKER_COUNT);
   draw_footer_text(ctx, layout, footer);
 }
 
@@ -393,14 +470,17 @@ void ui_draw_detail(GContext *ctx, const AppState *state,
   if (!state->has_active_departure) return;
   const Departure *departure = &state->active_departure;
   int width = layout->bounds.size.w;
+  int content_shift = PBL_IF_ROUND_ELSE(0, 9);
   const char *type = train_type(departure->type);
-  int badge_right = draw_type_badge(ctx, type, width / 2 - 31, 50);
+  int badge_right = draw_type_badge(
+    ctx, type, width / 2 - 31, 50 - content_shift);
   char text[64];
   snprintf(text, sizeof(text), "#%ld", (long)departure->number);
   draw_text(ctx, text, s_theme.body_bold, GColorBlack,
-            GRect(badge_right + 6, 48, width - badge_right - 10, 34),
+            GRect(badge_right + 6, 48 - content_shift,
+                  width - badge_right - 10, 34),
             GTextAlignmentLeft);
-  GRect route_rect = GRect(PBL_IF_ROUND_ELSE(20, 4), 84,
+  GRect route_rect = GRect(PBL_IF_ROUND_ELSE(20, 4), 84 - content_shift,
                            width - PBL_IF_ROUND_ELSE(40, 8), 32);
   snprintf(text, sizeof(text), "%s  >  %s",
            compact_station_name(state->active_station),
@@ -409,7 +489,7 @@ void ui_draw_detail(GContext *ctx, const AppState *state,
             GTextAlignmentCenter);
   format_compact_time(departure->departure, text, sizeof(text));
   draw_text(ctx, text, s_theme.hero, GColorBlack,
-            GRect(PBL_IF_ROUND_ELSE(34, 8), 111,
+            GRect(PBL_IF_ROUND_ELSE(34, 8), 111 - content_shift,
                   width - PBL_IF_ROUND_ELSE(112, 64), 60),
             GTextAlignmentLeft);
   int minutes = (departure->departure - now + 59) / 60;
@@ -424,12 +504,16 @@ void ui_draw_detail(GContext *ctx, const AppState *state,
   int countdown_right = width - PBL_IF_ROUND_ELSE(18, 5);
   int countdown_x = countdown_right - minute_size.w - min_width - 2;
   draw_text(ctx, minute_text, countdown_font, GColorRed,
-            GRect(countdown_x, 111, minute_size.w + 2, 60),
+            GRect(countdown_x, 111 - content_shift, minute_size.w + 2, 60),
             GTextAlignmentLeft);
   draw_text(ctx, "min", s_theme.small_bold, GColorRed,
-            GRect(countdown_x + minute_size.w + 2, 132, min_width, 24),
+            GRect(countdown_x + minute_size.w + 2, 132 - content_shift,
+                  min_width, 24),
             GTextAlignmentLeft);
-  draw_line(ctx, GColorLightGray, GPoint(0, 176), GPoint(width, 176));
+  int detail_divider_y = 176 - content_shift;
+  int detail_metadata_y = 181 - content_shift;
+  draw_line(ctx, GColorLightGray, GPoint(0, detail_divider_y),
+            GPoint(width, detail_divider_y));
   char scheduled[12];
   format_compact_time(departure->departure - departure->minutes_late * 60,
                       scheduled, sizeof(scheduled));
@@ -450,32 +534,38 @@ void ui_draw_detail(GContext *ctx, const AppState *state,
                       delay_size.w;
     int group_x = (width - group_width) / 2;
     draw_text(ctx, text, s_theme.small, GColorBlack,
-              GRect(group_x, 181, scheduled_size.w + 1, 28),
+              GRect(group_x, detail_metadata_y, scheduled_size.w + 1, 28),
               GTextAlignmentLeft);
     int dot_x = group_x + scheduled_size.w + dot_gap + dot_width / 2;
     graphics_context_set_fill_color(ctx, GColorBlack);
-    graphics_fill_circle(ctx, GPoint(dot_x, 194), dot_width / 2);
+    graphics_fill_circle(ctx,
+                         GPoint(dot_x, detail_metadata_y + 13), dot_width / 2);
     draw_text(ctx, delay, s_theme.small_bold, GColorRed,
-              GRect(dot_x + dot_width / 2 + dot_gap, 181,
+              GRect(dot_x + dot_width / 2 + dot_gap, detail_metadata_y,
                     delay_size.w + 1, 28), GTextAlignmentLeft);
   } else {
     snprintf(text, sizeof(text), "Scheduled %s", scheduled);
     draw_text(ctx, text, s_theme.small, GColorBlack,
-              GRect(20, 181, width - 40, 28), GTextAlignmentCenter);
+              GRect(20, detail_metadata_y, width - 40, 28),
+              GTextAlignmentCenter);
   }
   format_active_status(state, text, sizeof(text));
   draw_footer_text(ctx, layout, text);
 }
 
 static void draw_stop_marker(GContext *ctx, GPoint center, bool selected,
-                             bool passed) {
+                             bool passed, bool boarding_station) {
+  int radius = boarding_station ? 8 : 6;
   graphics_context_set_fill_color(ctx, GColorWhite);
-  graphics_fill_circle(ctx, center, selected ? 9 : 6);
-  graphics_context_set_stroke_color(ctx, selected ? GColorRed : GColorBlack);
-  graphics_context_set_stroke_width(ctx, selected ? 3 : 2);
-  graphics_draw_circle(ctx, center, selected ? 9 : 6);
-  if (selected) graphics_draw_circle(ctx, center, 4);
-  else if (passed) {
+  graphics_fill_circle(ctx, center, radius);
+  graphics_context_set_stroke_color(ctx, boarding_station ?
+                                    GColorRed : GColorBlack);
+  graphics_context_set_stroke_width(ctx, boarding_station ? 3 : 2);
+  graphics_draw_circle(ctx, center, radius);
+  if (selected) {
+    graphics_context_set_fill_color(ctx, GColorRed);
+    graphics_fill_circle(ctx, center, 3);
+  } else if (passed) {
     graphics_context_set_stroke_width(ctx, 2);
     graphics_draw_line(ctx, GPoint(center.x - 3, center.y),
                        GPoint(center.x - 1, center.y + 3));
@@ -484,53 +574,54 @@ static void draw_stop_marker(GContext *ctx, GPoint center, bool selected,
   }
 }
 
+static int route_boarding_now_index(const AppState *state, int32_t now) {
+  int result = -1;
+  int32_t closest = 3 * 60;
+  for (int index = 0; index < state->route_count; index++) {
+    int32_t delta = state->route_stops[index].estimated - now;
+    if (delta < -60 || delta > 2 * 60) continue;
+    int32_t distance = delta < 0 ? -delta : delta;
+    if (distance < closest) {
+      closest = distance;
+      result = index;
+    }
+  }
+  return result;
+}
+
 void ui_draw_route(GContext *ctx, const AppState *state,
                    const UiLayout *layout, int32_t now) {
   draw_chrome(ctx, layout, now);
   int width = layout->bounds.size.w;
   char text[48];
-  snprintf(text, sizeof(text), "To %s",
-           route_station_name(state->active_departure.destination));
-  draw_text(ctx, text, s_theme.body, GColorBlack,
-            GRect(PBL_IF_ROUND_ELSE(40, 8), 32,
-                  width - PBL_IF_ROUND_ELSE(80, 16), 31),
-            GTextAlignmentCenter);
   int line_x = PBL_IF_ROUND_ELSE(38, 18);
   int scheduled_x = PBL_IF_ROUND_ELSE(53, 30);
-  int station_x = PBL_IF_ROUND_ELSE(105, 82);
+  int station_x = PBL_IF_ROUND_ELSE(105, 77);
   int estimate_x = PBL_IF_ROUND_ELSE(190, 151);
   int time_width = 44;
-  draw_text(ctx, "SCHED", s_theme.micro, GColorBlack,
-            GRect(scheduled_x, 66, time_width, 16), GTextAlignmentCenter);
-  draw_text(ctx, "EST", s_theme.micro, GColorBlack,
-            GRect(estimate_x, 66, time_width, 16), GTextAlignmentCenter);
-  draw_line(ctx, GColorLightGray, GPoint(0, 84), GPoint(width, 84));
-  int start = app_state_route_window_start(state,
-                                           layout->route_visible_rows);
-  int visible = state->route_count - start;
-  if (visible > layout->route_visible_rows)
-    visible = layout->route_visible_rows;
+  int anchor = state->route_scroll_px / ROUTE_ROW_HEIGHT;
+  int first = anchor > 0 ? anchor - 1 : 0;
+  int last = anchor + layout->route_visible_rows + 1;
+  if (last >= state->route_count) last = state->route_count - 1;
+  int visible = last >= first ? last - first + 1 : 0;
+  int boarding_now_index = route_boarding_now_index(state, now);
+  GRect route_clip = GRect(0, 84, width, layout->footer.origin.y - 84);
   if (visible > 0) {
-    int first_y = layout->route_rows[0].origin.y + 8;
-    int last_y = layout->route_rows[visible - 1].origin.y + 8;
-    draw_line(ctx, GColorBlack, GPoint(line_x, first_y),
-              GPoint(line_x, last_y));
-  }
-  int selected_row = state->route_selected - start;
-  if (selected_row >= 0 && selected_row < visible - 1) {
-    int selected_y = layout->route_rows[selected_row].origin.y + 8;
-    graphics_context_set_stroke_color(ctx, GColorRed);
-    graphics_context_set_stroke_width(ctx, 2);
-    graphics_draw_line(ctx, GPoint(line_x, selected_y),
-                       GPoint(line_x, selected_y + 32));
+    int first_y = layout->route_rows[0].origin.y + 8 +
+                  first * ROUTE_ROW_HEIGHT - state->route_scroll_px;
+    int last_y = layout->route_rows[0].origin.y + 8 +
+                 last * ROUTE_ROW_HEIGHT - state->route_scroll_px;
+    draw_line(ctx, GColorBlack, GPoint(line_x, first_y), GPoint(line_x, last_y));
   }
   for (int row = 0; row < visible; row++) {
-    int index = start + row;
+    int index = first + row;
     const RouteStop *stop = &state->route_stops[index];
-    GRect rect = layout->route_rows[row];
+    GRect rect = layout->route_rows[0];
+    rect.origin.y += index * ROUTE_ROW_HEIGHT - state->route_scroll_px;
     int center_y = rect.origin.y + 8;
-    bool selected = index == state->route_selected;
+    bool selected = !state->touch_mode && index == state->route_selected;
     bool passed = stop->estimated < now;
+    bool boarding_now = index == boarding_now_index;
     char scheduled[12], estimated[12];
     format_compact_time(stop->scheduled, scheduled, sizeof(scheduled));
     format_compact_time(stop->estimated, estimated, sizeof(estimated));
@@ -538,7 +629,8 @@ void ui_draw_route(GContext *ctx, const AppState *state,
               GColorBlack,
               GRect(scheduled_x, rect.origin.y - 3, time_width, 26),
               GTextAlignmentLeft);
-    draw_stop_marker(ctx, GPoint(line_x, center_y), selected, passed);
+    draw_stop_marker(ctx, GPoint(line_x, center_y), selected, passed,
+                     index == state->route_boarding_index);
     const char *station_name = compact_station_name(stop->station);
     int station_width = estimate_x - station_x - 5;
     GFont station_font = selected ? s_theme.small_bold : s_theme.small;
@@ -549,18 +641,29 @@ void ui_draw_route(GContext *ctx, const AppState *state,
               selected ? GColorRed : GColorBlack,
               GRect(estimate_x, rect.origin.y - 3, time_width, 25),
               GTextAlignmentLeft);
-    int32_t seconds_to_departure = stop->estimated - now;
-    bool boarding_now = index == state->route_boarding_index &&
-                        seconds_to_departure >= -60 &&
-                        seconds_to_departure <= 5 * 60;
     if (boarding_now)
       draw_text(ctx, "Boarding now", s_theme.micro, GColorDarkGray,
                 GRect(station_x, rect.origin.y + 14,
                       estimate_x - station_x - 5, 14), GTextAlignmentLeft);
   }
+  clear_outside_list(ctx, layout, route_clip);
+  draw_clock(ctx, layout, now);
+  snprintf(text, sizeof(text), "To %s",
+           route_station_name(state->active_departure.destination));
+  draw_text(ctx, text, s_theme.body, GColorBlack,
+            GRect(PBL_IF_ROUND_ELSE(40, 8), 32,
+                  width - PBL_IF_ROUND_ELSE(80, 16), 31),
+            GTextAlignmentCenter);
+  draw_text(ctx, "SCHED", s_theme.micro, GColorBlack,
+            GRect(scheduled_x, 66, time_width, 16), GTextAlignmentCenter);
+  draw_text(ctx, "EST", s_theme.micro, GColorBlack,
+            GRect(estimate_x, 66, time_width, 16), GTextAlignmentCenter);
+  draw_line(ctx, GColorLightGray, GPoint(0, 84), GPoint(width, 84));
   if (state->route_count) {
-    snprintf(text, sizeof(text), "%d of %d", state->route_selected + 1,
-             state->route_count);
+    int position = state->touch_mode ? scroll_progress(
+      state->route_scroll_px, state->route_count, layout->route_visible_rows,
+      ROUTE_ROW_HEIGHT) : state->route_selected + 1;
+    snprintf(text, sizeof(text), "%d of %d", position, state->route_count);
     draw_text(ctx, text, s_theme.body, GColorBlack,
               GRect(20, layout->bounds.size.h - 35, width - 40, 31),
               GTextAlignmentCenter);

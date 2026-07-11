@@ -20,3 +20,11 @@ typedef struct {
 
 const Screen *screens_current(const AppState *state);
 const Screen *screens_get(ScreenId screen);
+void screens_enter_touch_mode(AppState *state);
+void screens_enter_button_mode(AppState *state);
+bool screens_scroll_by(AppState *state, const UiLayout *layout, int delta_px);
+void screens_snap_scroll(AppState *state, const UiLayout *layout);
+int screens_scroll_position(const AppState *state);
+int screens_scroll_limit(const AppState *state, const UiLayout *layout);
+int screens_scroll_row_height(const AppState *state);
+bool screens_set_scroll(AppState *state, const UiLayout *layout, int position);

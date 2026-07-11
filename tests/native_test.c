@@ -43,6 +43,56 @@ static void test_selection_windows(void) {
   assert(app_state_picker_window_start(&state, PICKER_VISIBLE_ROWS) == 27);
 }
 
+static void test_touch_scroll_state(void) {
+  AppState state;
+  app_state_init(&state, 15, STATION_MODE_NEAREST);
+  state.touch_mode = true;
+  state.departure_scroll_px = 1000;
+  Departure rows[5] = {0};
+  app_state_set_departures(&state, rows, 5, DATA_SOURCE_LIVE, 1000);
+  assert(state.departure_scroll_px == 2 * DEPARTURE_ROW_HEIGHT);
+  assert(state.visible_start == 2);
+
+  RouteStop route[10] = {0};
+  app_state_set_route(&state, route, 10, 8);
+  assert(state.route_selected == 8);
+  assert(state.route_scroll_px == 6 * ROUTE_ROW_HEIGHT);
+}
+
+static void test_route_auto_follow(void) {
+  AppState state;
+  app_state_init(&state, 15, STATION_MODE_PREFERRED);
+  RouteStop route[8] = {0};
+  for (int index = 0; index < 8; index++)
+    route[index].estimated = (index + 1) * 100;
+  app_state_set_route(&state, route, 8, 1);
+  state.route_auto_follow = true;
+
+  assert(!app_state_follow_route(&state, 4, 199));
+  assert(state.route_selected == 1);
+  assert(app_state_follow_route(&state, 4, 201));
+  assert(state.route_selected == 2);
+  assert(state.route_scroll_px == 0);
+  assert(app_state_follow_route(&state, 4, 501));
+  assert(state.route_selected == 5);
+  assert(state.route_scroll_px == 3 * ROUTE_ROW_HEIGHT);
+
+  state.touch_mode = true;
+  state.route_selected = 2;
+  assert(app_state_follow_route(&state, 4, 701));
+  assert(state.route_selected == 2);
+  assert(state.route_scroll_px == 4 * ROUTE_ROW_HEIGHT);
+
+  state.route_auto_follow = false;
+  assert(!app_state_follow_route(&state, 4, 800));
+
+  app_state_pause_route_follow(&state, 250);
+  assert(!app_state_follow_route(&state, 4, 309));
+  assert(app_state_follow_route(&state, 4, 310));
+  assert(state.route_auto_follow);
+  assert(state.route_follow_resume_at == 0);
+}
+
 static void test_schedule_decoder(void) {
   // CTS1 header, one template mapped to every weekday, then two trains.
   const uint8_t bytes[] = {
@@ -98,6 +148,8 @@ static void test_schedule_decoder(void) {
 int main(void) {
   test_stable_detail_copy();
   test_selection_windows();
+  test_touch_scroll_state();
+  test_route_auto_follow();
   test_schedule_decoder();
   puts("native model tests passed");
   return 0;

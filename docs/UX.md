@@ -18,14 +18,19 @@ The current time is centered above the content and follows the watch's 12/24-hou
 
 ## Interaction model
 
-- Swipe down / Up button: previous item.
-- Swipe up / Down button: next item.
-- Tap or swipe left / Select button: open or choose.
-- Swipe right / Back button: return; from the launch screen, exit.
+Touch and buttons use complementary input modes:
 
-This maps four swipe directions directly to Pebble's four hardware actions. Tap intentionally shares Select, so a row can also be opened by direct manipulation. Holding Up or Down repeats, making the full station list practical with buttons.
+- A vertical drag scrolls content with the finger and snaps to the nearest row on release.
+- Tap or swipe left on an item opens or chooses that item directly.
+- Swipe right returns; from the launch screen, it exits.
+- Up/Down restores the focus highlight and moves it one item at a time.
+- Select restores button focus and opens the focused item.
 
-On train overview, Select/right-swipe opens the route timeline. Up/Down scrolls long routes five stops at a time around the focused stop; Back/left-swipe returns to overview. The timeline is built from the on-watch timetable, with the selected train's current delay applied to scheduled stop times when live per-stop estimates are unavailable.
+The most recent input source selects the mode automatically. Touch mode hides the red button-focus treatment, while any directional or Select button restores it. Holding Up or Down still repeats, making the full station list practical without touch. The clock and departures station header remain fixed while train rows scroll beneath them.
+
+On train overview, Select/left-swipe opens the route timeline. Up/Down moves through long routes one stop at a time around the focused stop; Back/right-swipe returns to overview. The timeline is built from the on-watch timetable, with the selected train's current delay applied to scheduled stop times when live per-stop estimates are unavailable.
+
+The timeline remains centered on the rider's selected boarding station until its estimated departure passes. It then follows the next estimated stop once per minute without animation, allowing passive train tracking. Any manual vertical drag, row tap, or Up/Down input pauses auto-follow for one minute; continued interaction restarts that pause. Leaving and reopening the timeline restores it immediately. The red outer marker always identifies the rider's boarding station, the red inner dot represents button focus, and `Boarding now` follows the train using a two-minutes-before through one-minute-after estimate window.
 
 ## Round 2 first
 
