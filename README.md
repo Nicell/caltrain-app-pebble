@@ -1,6 +1,14 @@
 # Caltrain.app for Pebble
 
+<p align="center">
+  <a href="https://caltrain.app/pebble">
+    <img src="store-assets/marketing-banner.png" alt="Caltrain.app for Pebble" width="720">
+  </a>
+</p>
+
 A fast Caltrain departures app for Pebble Round 2 and Pebble Time 2. It pairs a native C watch UI with a bundled PebbleKit JS phone component for location and live train data.
+
+[Download on the Pebble App Store](https://caltrain.app/pebble)
 
 <p align="center">
   <img src="screenshots/store/round2/01-departures.png" alt="Upcoming departures on Pebble Round 2" width="260">
