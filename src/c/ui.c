@@ -1,6 +1,7 @@
 #include "ui.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #include "stations.generated.h"
 
@@ -26,6 +27,19 @@ static GPoint s_star_points[] = {
   {0, 4}, {-6, 8}, {-4, 1}, {-9, -3}, {-2, -3}
 };
 static const GPathInfo STAR_PATH = {10, s_star_points};
+
+#define TIME_CACHE_COUNT 16
+
+typedef struct {
+  int32_t minute;
+  bool compact;
+  bool style_24h;
+  bool valid;
+  char text[12];
+} TimeCacheEntry;
+
+static TimeCacheEntry s_time_cache[TIME_CACHE_COUNT];
+static uint8_t s_time_cache_next;
 
 void ui_init(void) {
   s_theme.micro = fonts_get_system_font(FONT_KEY_GOTHIC_09);
@@ -164,29 +178,54 @@ static int scroll_progress(int scroll_px, int count, int visible_rows,
   if (count <= 0) return 0;
   int maximum = (count - visible_rows) * row_height;
   if (maximum <= 0) return count;
+  if (scroll_px < 0) scroll_px = 0;
+  if (scroll_px > maximum) scroll_px = maximum;
   return 1 + (scroll_px * (count - 1) + maximum / 2) / maximum;
 }
 
-static void format_time(int32_t timestamp, char *buffer, size_t size) {
+static void format_cached_time(int32_t timestamp, bool compact,
+                               char *buffer, size_t size) {
+  int32_t minute = timestamp / 60;
+  bool style_24h = clock_is_24h_style();
+  for (int index = 0; index < TIME_CACHE_COUNT; index++) {
+    TimeCacheEntry *entry = &s_time_cache[index];
+    if (entry->valid && entry->minute == minute &&
+        entry->compact == compact && entry->style_24h == style_24h) {
+      snprintf(buffer, size, "%s", entry->text);
+      return;
+    }
+  }
+
+  TimeCacheEntry *entry = &s_time_cache[s_time_cache_next];
+  s_time_cache_next = (s_time_cache_next + 1) % TIME_CACHE_COUNT;
   time_t value = timestamp;
   struct tm *local = localtime(&value);
-  if (clock_is_24h_style()) {
-    snprintf(buffer, size, "%02d:%02d", local->tm_hour, local->tm_min);
+  if (style_24h) {
+    snprintf(entry->text, sizeof(entry->text), "%02d:%02d",
+             local->tm_hour, local->tm_min);
   } else {
     int hour = local->tm_hour % 12;
     if (!hour) hour = 12;
-    snprintf(buffer, size, "%d:%02d %s", hour, local->tm_min,
-             local->tm_hour < 12 ? "AM" : "PM");
+    if (compact)
+      snprintf(entry->text, sizeof(entry->text), "%d:%02d",
+               hour, local->tm_min);
+    else
+      snprintf(entry->text, sizeof(entry->text), "%d:%02d %s",
+               hour, local->tm_min, local->tm_hour < 12 ? "AM" : "PM");
   }
+  entry->minute = minute;
+  entry->compact = compact;
+  entry->style_24h = style_24h;
+  entry->valid = true;
+  snprintf(buffer, size, "%s", entry->text);
+}
+
+static void format_time(int32_t timestamp, char *buffer, size_t size) {
+  format_cached_time(timestamp, false, buffer, size);
 }
 
 static void format_compact_time(int32_t timestamp, char *buffer, size_t size) {
-  time_t value = timestamp;
-  struct tm *local = localtime(&value);
-  int hour = clock_is_24h_style() ? local->tm_hour : local->tm_hour % 12;
-  if (!clock_is_24h_style() && !hour) hour = 12;
-  snprintf(buffer, size, clock_is_24h_style() ? "%02d:%02d" : "%d:%02d",
-           hour, local->tm_min);
+  format_cached_time(timestamp, true, buffer, size);
 }
 
 static const char *train_type(uint8_t type) {
@@ -227,10 +266,9 @@ static void draw_clock(GContext *ctx, const UiLayout *layout, int32_t now) {
             GTextAlignmentCenter);
 }
 
-static void draw_chrome(GContext *ctx, const UiLayout *layout, int32_t now) {
+static void draw_chrome(GContext *ctx, const UiLayout *layout) {
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_rect(ctx, layout->bounds, 0, GCornerNone);
-  draw_clock(ctx, layout, now);
 }
 
 static void draw_location_pin(GContext *ctx, GPoint center, GColor color) {
@@ -283,13 +321,13 @@ static void draw_footer_text(GContext *ctx, const UiLayout *layout,
 static void format_status(const AppState *state, char *text, size_t size) {
   if (state->sync_state == SYNC_REQUESTING)
     snprintf(text, size, "UPDATING...");
-  else if (state->data_source == DATA_SOURCE_SCHEDULE)
+  else if (state->data_source == DATA_SOURCE_SCHEDULE &&
+           !state->phone_connected)
     snprintf(text, size, "OFFLINE SCHEDULE");
   else if (state->last_updated) {
     char updated[12];
     format_time(state->last_updated, updated, sizeof(updated));
-    snprintf(text, size, state->data_source == DATA_SOURCE_CACHED_LIVE ?
-             "CACHED  •  %s" : "UPDATED %s", updated);
+    snprintf(text, size, "UPDATED %s", updated);
   } else
     snprintf(text, size, "%s", state->status);
 }
@@ -351,10 +389,11 @@ static void draw_departure_row(GContext *ctx, const AppState *state,
                   destination_width, 20), GTextAlignmentLeft);
   int minutes = (departure->departure - now + 59) / 60;
   if (minutes < 0) minutes = 0;
-  snprintf(text, sizeof(text), minutes ? "%dm" : "Due", minutes);
-  GFont countdown_font = minutes < 100 ? s_theme.body_bold :
-                         s_theme.small_bold;
-  draw_text(ctx, text, countdown_font,
+  if (minutes >= 100)
+    snprintf(text, sizeof(text), "%dh+", minutes / 60);
+  else
+    snprintf(text, sizeof(text), minutes ? "%dm" : "Due", minutes);
+  draw_text(ctx, text, s_theme.body_bold,
             minutes <= 5 ? GColorRed : GColorBlack,
             GRect(countdown_x,
                   rect.origin.y + PBL_IF_ROUND_ELSE(6, 4), 40, 32),
@@ -366,7 +405,7 @@ static void draw_departure_row(GContext *ctx, const AppState *state,
 
 void ui_draw_departures(GContext *ctx, const AppState *state,
                         const UiLayout *layout, int32_t now) {
-  draw_chrome(ctx, layout, now);
+  draw_chrome(ctx, layout);
   int start = state->departure_scroll_px / layout->departure_row_height;
   int offset = state->departure_scroll_px % layout->departure_row_height;
   int visible_count = state->departure_count - start;
@@ -398,7 +437,7 @@ void ui_draw_departures(GContext *ctx, const AppState *state,
 
 void ui_draw_station_picker(GContext *ctx, const AppState *state,
                             const UiLayout *layout, int32_t now) {
-  draw_chrome(ctx, layout, now);
+  draw_chrome(ctx, layout);
   int start = state->picker_scroll_px / layout->picker_row_height;
   int offset = state->picker_scroll_px % layout->picker_row_height;
   int draw_rows = layout->picker_visible_rows + (offset ? 1 : 0);
@@ -452,21 +491,21 @@ static int draw_type_badge(GContext *ctx, const char *type, int center_x, int y)
 
 static void format_active_status(const AppState *state, char *text,
                                  size_t size) {
-  if (state->active_data_source == DATA_SOURCE_SCHEDULE)
+  if (state->active_data_source == DATA_SOURCE_SCHEDULE &&
+      !state->phone_connected)
     snprintf(text, size, "OFFLINE SCHEDULE");
   else if (state->active_updated) {
     char updated[12];
     format_time(state->active_updated, updated, sizeof(updated));
-    snprintf(text, size,
-             state->active_data_source == DATA_SOURCE_CACHED_LIVE ?
-             "CACHED  •  %s" : "UPDATED %s", updated);
+    snprintf(text, size, "UPDATED %s", updated);
   } else
     snprintf(text, size, "%s", state->status);
 }
 
 void ui_draw_detail(GContext *ctx, const AppState *state,
                     const UiLayout *layout, int32_t now) {
-  draw_chrome(ctx, layout, now);
+  draw_chrome(ctx, layout);
+  draw_clock(ctx, layout, now);
   if (!state->has_active_departure) return;
   const Departure *departure = &state->active_departure;
   int width = layout->bounds.size.w;
@@ -591,7 +630,7 @@ static int route_boarding_now_index(const AppState *state, int32_t now) {
 
 void ui_draw_route(GContext *ctx, const AppState *state,
                    const UiLayout *layout, int32_t now) {
-  draw_chrome(ctx, layout, now);
+  draw_chrome(ctx, layout);
   int width = layout->bounds.size.w;
   char text[48];
   int line_x = PBL_IF_ROUND_ELSE(38, 18);

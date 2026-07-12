@@ -4,46 +4,45 @@ const KEYS = require("./protocol.generated");
 const scheduleSync = require("./schedule_sync");
 const transport = require("./transport");
 
-function sendError(station, error) {
+function sendError(station, requestId, error) {
     console.log("Caltrain request failed for " + station + ": " + error);
-    transport.sendValue(KEYS.ERROR, station + "|request failed");
+    transport.sendValue(KEYS.ERROR, (requestId >>> 0) + "|" + station +
+                        "|request failed");
 }
 
-function loadDepartures(station) {
+function loadDepartures(station, requestId) {
     console.log("Loading compact departures for " + station);
     api.fetchActive(function (error, payload) {
         if (error) {
-            sendError(station, error);
+            sendError(station, requestId, error);
             return;
         }
         try {
-            const encoded = codec.compactDepartures(payload.data || [], station);
+            const encoded = codec.compactDepartures(
+                payload.data || [], station, undefined, requestId);
             console.log("Sending " + encoded.length + " byte departure response");
             transport.sendValue(KEYS.RESPONSE, encoded);
         } catch (encodeError) {
-            sendError(station, encodeError);
+            sendError(station, requestId, encodeError);
         }
     });
 }
 
-function loadRequest(station, watchVersion) {
+function loadRequest(station, watchVersion, requestId) {
     scheduleSync.sync(watchVersion || 0, transport);
     if (station !== "@nearest") {
-        loadDepartures(station);
+        loadDepartures(station, requestId);
         return;
     }
     api.resolveNearest(function (error, nearest) {
         if (error) {
-            sendError("@nearest", error);
+            sendError("@nearest", requestId, error);
             return;
         }
         console.log("Nearest station is " + nearest);
-        loadDepartures(nearest);
+        loadDepartures(nearest, requestId);
     });
 }
-
-let lastRequestStation = "";
-let lastRequestAt = 0;
 
 function payloadValue(payload, name, key) {
     return payload[name] !== undefined ? payload[name] : payload[key];
@@ -58,16 +57,20 @@ if (typeof Pebble !== "undefined") {
         setTimeout(function () { transport.sendValue(KEYS.READY, 1); }, 1500);
     });
     Pebble.addEventListener("appmessage", function (event) {
+        const scheduleStatus = payloadValue(
+            event.payload, "SCHEDULE_STATUS", KEYS.SCHEDULE_STATUS);
+        if (scheduleStatus !== undefined)
+            transport.handleScheduleStatus(scheduleStatus);
         const station = payloadValue(event.payload, "REQUEST", KEYS.REQUEST);
-        const now = Date.now();
         if (!station)
             return;
-        if (station === lastRequestStation && now - lastRequestAt < 5000)
+        const requestId = payloadValue(
+            event.payload, "REQUEST_ID", KEYS.REQUEST_ID) >>> 0;
+        if (!requestId)
             return;
-        lastRequestStation = station;
-        lastRequestAt = now;
         loadRequest(station, payloadValue(event.payload, "SCHEDULE_VERSION",
-                                          KEYS.SCHEDULE_VERSION) || 0);
+                                          KEYS.SCHEDULE_VERSION) || 0,
+                    requestId);
     });
 }
 

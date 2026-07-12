@@ -2,12 +2,20 @@ const api = require("./api");
 const codec = require("./schedule_codec");
 
 const SCHEDULE_CACHE_MS = 7 * 24 * 60 * 60 * 1000;
+const SCHEDULE_RETRY_MS = 30 * 60 * 1000;
 const SCHEDULE_STORAGE_KEY = "caltrain.schedule.v1";
+const MIN_SCHEDULE_TRAINS = 20;
+const MIN_COMPACT_SCHEDULE_BYTES = 1000;
 let loading = false;
 let sendingVersion = 0;
+let failedVersion = 0;
+let retryAfter = 0;
+let memoryStored = null;
 const waiters = [];
 
 function readStored() {
+    if (memoryStored)
+        return memoryStored;
     if (typeof localStorage === "undefined")
         return null;
     try {
@@ -18,6 +26,7 @@ function readStored() {
         if (codec.scheduleVersion(bytes) !== (value.version >>> 0))
             return null;
         value.bytes = bytes;
+        memoryStored = value;
         return value;
     } catch (error) {
         return null;
@@ -31,6 +40,7 @@ function store(bytes) {
         hex: codec.bytesToHex(bytes),
         bytes: bytes
     };
+    memoryStored = value;
     if (typeof localStorage !== "undefined") {
         try {
             const persisted = {
@@ -46,7 +56,7 @@ function store(bytes) {
     return value;
 }
 
-function refresh(callback) {
+function refresh(previous, callback) {
     waiters.push(callback);
     if (loading)
         return;
@@ -61,8 +71,21 @@ function refresh(callback) {
     function next(index) {
         if (index >= requests.length) {
             try {
-                finish(null, store(codec.compactSchedule(
-                    payloads.weekday, payloads.saturday, payloads.sunday)));
+                const names = ["weekday", "saturday", "sunday"];
+                for (let payloadIndex = 0; payloadIndex < names.length;
+                     payloadIndex++) {
+                    const trains = payloads[names[payloadIndex]].data.trains;
+                    if (trains.length < MIN_SCHEDULE_TRAINS)
+                        throw new Error(names[payloadIndex] +
+                                        " schedule unexpectedly small");
+                }
+                const bytes = codec.compactSchedule(
+                    payloads.weekday, payloads.saturday, payloads.sunday);
+                if (bytes.length < MIN_COMPACT_SCHEDULE_BYTES)
+                    throw new Error("compact schedule unexpectedly small");
+                if (previous && bytes.length * 10 < previous.bytes.length * 7)
+                    throw new Error("compact schedule shrank by more than 30%");
+                finish(null, store(bytes));
             } catch (error) {
                 finish(error);
             }
@@ -83,9 +106,19 @@ function refresh(callback) {
 
 function send(value, watchVersion, transport) {
     if (!value || (value.version >>> 0) === (watchVersion >>> 0) ||
-        sendingVersion === (value.version >>> 0)) return;
+        sendingVersion) return;
+    if (failedVersion === (value.version >>> 0) && Date.now() < retryAfter)
+        return;
     sendingVersion = value.version >>> 0;
-    transport.sendSchedule(value, watchVersion, function () {
+    transport.sendSchedule(value, watchVersion, function (success) {
+        if (success) {
+            failedVersion = 0;
+            retryAfter = 0;
+        } else {
+            failedVersion = value.version >>> 0;
+            retryAfter = Date.now() + SCHEDULE_RETRY_MS;
+            console.log("Schedule transfer failed; retrying after backoff");
+        }
         sendingVersion = 0;
     });
 }
@@ -96,7 +129,7 @@ function sync(watchVersion, transport) {
         send(stored, watchVersion, transport);
     if (stored && Date.now() - stored.fetchedAt < SCHEDULE_CACHE_MS)
         return;
-    refresh(function (error, value) {
+    refresh(stored, function (error, value) {
         if (error) {
             console.log("Schedule refresh failed: " + error);
             return;

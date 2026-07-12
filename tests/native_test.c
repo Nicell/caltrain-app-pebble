@@ -59,6 +59,43 @@ static void test_touch_scroll_state(void) {
   assert(state.route_scroll_px == 6 * ROUTE_ROW_HEIGHT);
 }
 
+static void test_live_schedule_merge(void) {
+  Departure live[] = {{
+    .number = 638,
+    .departure = 1050,
+    .destination = 24,
+    .minutes_late = 5,
+    .type = 1,
+    .source = DATA_SOURCE_LIVE
+  }};
+  Departure scheduled[] = {
+    { .number = 638, .departure = 750, .destination = 24,
+      .type = 1, .source = DATA_SOURCE_SCHEDULE },
+    { .number = 640, .departure = 900, .destination = 24,
+      .type = 1, .source = DATA_SOURCE_SCHEDULE },
+    { .number = 642, .departure = 1200, .destination = 24,
+      .type = 1, .source = DATA_SOURCE_SCHEDULE }
+  };
+  Departure merged[MAX_DEPARTURES];
+  int count = app_state_merge_departures(
+    live, 1, DATA_SOURCE_LIVE, scheduled, 3, merged, MAX_DEPARTURES);
+  assert(count == 3);
+  assert(merged[0].number == 640);
+  assert(merged[0].source == DATA_SOURCE_SCHEDULE);
+  assert(merged[1].number == 638);
+  assert(merged[1].departure == 1050);
+  assert(merged[1].source == DATA_SOURCE_LIVE);
+  assert(merged[2].number == 642);
+  assert(app_state_departure_source(merged, count, DATA_SOURCE_LIVE) ==
+         DATA_SOURCE_LIVE);
+
+  count = app_state_merge_departures(
+    NULL, 0, DATA_SOURCE_LIVE, scheduled, 3, merged, MAX_DEPARTURES);
+  assert(count == 3);
+  assert(app_state_departure_source(merged, count, DATA_SOURCE_LIVE) ==
+         DATA_SOURCE_SCHEDULE);
+}
+
 static void test_route_auto_follow(void) {
   AppState state;
   app_state_init(&state, 15, STATION_MODE_PREFERRED);
@@ -112,6 +149,7 @@ static void test_schedule_decoder(void) {
   assert(count == 2);
   assert(departures[0].number == 102);
   assert(departures[0].destination == 24);
+  assert(departures[0].source == DATA_SOURCE_SCHEDULE);
   assert(departures[0].departure == 1000000 + 300 * 60);
   assert(departures[1].number == 104);
 
@@ -149,6 +187,7 @@ int main(void) {
   test_stable_detail_copy();
   test_selection_windows();
   test_touch_scroll_state();
+  test_live_schedule_merge();
   test_route_auto_follow();
   test_schedule_decoder();
   puts("native model tests passed");

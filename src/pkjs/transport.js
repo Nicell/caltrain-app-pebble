@@ -2,12 +2,14 @@ const KEYS = require("./protocol.generated");
 
 const SCHEDULE_CHUNK_BYTES = 240;
 const SCHEDULE_CHUNK_DELAY_MS = 75;
+const SCHEDULE_STATUS_TIMEOUT_MS = 20000;
 const highPriority = [];
 const lowPriority = [];
 let pebble = null;
 let sending = false;
 let nextGroup = 1;
 const groupCallbacks = {};
+let activeSchedule = null;
 
 function init(instance) {
     pebble = instance;
@@ -25,6 +27,10 @@ function removeGroup(group) {
 function finishGroup(group, success) {
     const callback = groupCallbacks[group];
     delete groupCallbacks[group];
+    if (activeSchedule && activeSchedule.group === group) {
+        clearTimeout(activeSchedule.timeout);
+        activeSchedule = null;
+    }
     if (callback) callback(success);
 }
 
@@ -82,20 +88,54 @@ function sendSchedule(value, watchVersion, complete) {
     const chunks = Math.ceil(bytes.length / SCHEDULE_CHUNK_BYTES);
     const group = nextGroup++;
     groupCallbacks[group] = complete;
+    activeSchedule = {
+        bytes: bytes,
+        chunks: chunks,
+        group: group,
+        queued: false,
+        version: value.version >>> 0,
+        timeout: setTimeout(function () {
+            removeGroup(group);
+            finishGroup(group, false);
+        }, SCHEDULE_STATUS_TIMEOUT_MS)
+    };
     const meta = {};
     meta[KEYS.SCHEDULE_META] = value.version + "," + bytes.length + "," + chunks;
     enqueue(meta, true, group);
-    for (let index = 0; index < chunks; index++) {
-        const message = {};
-        message[KEYS.SCHEDULE_CHUNK_INDEX] = index;
-        message[KEYS.SCHEDULE_CHUNK] = bytes.slice(index * SCHEDULE_CHUNK_BYTES,
-            (index + 1) * SCHEDULE_CHUNK_BYTES);
-        enqueue(message, true, group, index === chunks - 1 ? function () {
-            finishGroup(group, true);
-        } : null);
-    }
-    console.log("Queued " + bytes.length + " byte offline schedule in " +
+    console.log("Offered " + bytes.length + " byte offline schedule in " +
                 chunks + " chunks");
 }
 
-module.exports = { init, sendSchedule, sendValue };
+function queueScheduleChunks(schedule) {
+    if (!schedule || schedule.queued)
+        return;
+    schedule.queued = true;
+    for (let index = 0; index < schedule.chunks; index++) {
+        const message = {};
+        message[KEYS.SCHEDULE_CHUNK_INDEX] = index;
+        message[KEYS.SCHEDULE_CHUNK] = schedule.bytes.slice(
+            index * SCHEDULE_CHUNK_BYTES,
+            (index + 1) * SCHEDULE_CHUNK_BYTES);
+        enqueue(message, true, schedule.group);
+    }
+    console.log("Watch accepted schedule " + schedule.version + "; queued " +
+                schedule.chunks + " chunks");
+}
+
+function handleScheduleStatus(value) {
+    const fields = String(value || "").split(",");
+    const status = fields[0];
+    const version = Number(fields[1]) >>> 0;
+    if (!activeSchedule || !version || version !== activeSchedule.version)
+        return;
+    if (status === "accepted")
+        queueScheduleChunks(activeSchedule);
+    else if (status === "installed")
+        finishGroup(activeSchedule.group, true);
+    else if (status === "rejected") {
+        removeGroup(activeSchedule.group);
+        finishGroup(activeSchedule.group, false);
+    }
+}
+
+module.exports = { handleScheduleStatus, init, sendSchedule, sendValue };

@@ -27,7 +27,7 @@ The phone companion is similarly divided:
 `AppState` makes previously coupled flags explicit:
 
 - `StationMode`: automatic nearest or explicit preferred;
-- `DataSource`: none, live, cached live, or scheduled;
+- `DataSource`: none, live, cached live, or scheduled; each `Departure` also records its own source so one list can contain both estimates and scheduled rows;
 - `SyncState`: idle, requesting, or failed;
 - `ScreenId`: departures, station picker, train overview, or route timeline.
 
@@ -53,4 +53,8 @@ Station ordering is part of both compact wire formats, so generated outputs shou
 
 ## Refresh behavior
 
-The watch requests live data on launch, station change, and reconnection. Successful requests schedule the normal two-minute refresh. Failures use a 30/60/120-second backoff while connected. No refresh timer runs while the Pebble mobile app is disconnected. A 15-second response watchdog recovers when an AppMessage is accepted before PKJS is ready.
+The watch requests live data on launch, station change, and reconnection. Every request carries a monotonically increasing in-process ID that the phone echoes in its response or error. Changing stations invalidates the active request; responses with superseded IDs are ignored. Successful requests schedule the normal two-minute refresh. Failures use a 30/60/120-second backoff while connected. No refresh timer runs while the Pebble mobile app is disconnected. A 15-second response watchdog recovers when an AppMessage is accepted before PKJS is ready.
+
+Cached live rows are persisted only when their contents change or a 15-minute checkpoint is due. Predictions older than one hour are not restored or retained as live data. After receiving or restoring live rows, the watch queries its local timetable and merges the two sources into at most 16 chronological departures. A scheduled row matching a live train number within 30 minutes is replaced by the live estimate; unmatched scheduled rows expose future service that `/trains/active` cannot yet return. Scheduled rows are refreshed on station/timetable changes and when the first scheduled departure expires rather than rescanning the full timetable every minute.
+
+Schedule transfer is application-acknowledged. The phone offers metadata, waits for `accepted`, sends serialized chunks, and waits for `installed`; rejection or timeout aborts the group and backs that version off for 30 minutes. The encoder rejects unexpectedly small payloads, excessive skipped trains/stops, and refreshes that shrink by more than 30%. The watch continues to validate the complete hash and binary index before atomically switching banks.

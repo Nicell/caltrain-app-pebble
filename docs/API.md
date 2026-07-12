@@ -52,7 +52,7 @@ On 2026-07-10, the weekday response was about 608 KB (112 trains and 2,142 stops
 
 ## `GET /v1/caltrain/trains/active`
 
-Returns the active/current-day train set enriched with real-time estimates. This is the only endpoint used by the MVP phone companion because one response can be filtered into departures for any station before compact data is sent to the watch.
+Returns trains that are currently underway, enriched with real-time estimates. A train does not appear until it has departed its origin and disappears after completing its trip; this is not the complete set of upcoming trains for the current day. Consequently, origin stations such as San Francisco and San Jose—and nearby stops—need scheduled data to show service that has not started yet.
 
 ```json
 {
@@ -92,9 +92,10 @@ An unknown train number returned HTTP 200 with `{ "data": null }` during discove
 ## Operational constraints
 
 - The production web client refreshes real-time data every 15 seconds. That cadence is unnecessarily aggressive for a battery-first watch app. This app refreshes on launch/station change and no more than once every two minutes while open.
-- PebbleKit JS performs the XHR and parsing on the paired phone, then sends at most ten compact departures to the watch over AppMessage. The native wire row contains train number, destination station index, estimated departure epoch, minutes late, and service-type code. The API currently returns `Access-Control-Allow-Origin: https://caltrain.app`; validate XHR behavior on both iOS and Android because their PKJS implementations may differ.
+- PebbleKit JS performs the XHR and parsing on the paired phone, then sends at most ten compact active departures to the watch over AppMessage. The native wire row contains train number, destination station index, estimated departure epoch, minutes late, and service-type code. The watch merges those rows with its local timetable, preferring live rows that match by train number and nearby scheduled time, and fills a chronological list of at most 16 departures. The API currently returns `Access-Control-Allow-Origin: https://caltrain.app`; validate XHR behavior on both iOS and Android because their PKJS implementations may differ.
 - Live rows refresh at most every two minutes. Standard Monday, Saturday, and Sunday schedules refresh at most every seven days; weekdays share the Monday template, while Saturday and Sunday remain independently representable and are deduplicated when identical.
-- The phone sends schedule data in serialized 240-byte AppMessage chunks. The watch writes an inactive persistence bank, validates the complete format and FNV-1a version, then atomically switches metadata to the new bank.
+- The phone offers schedule metadata and waits for watch acceptance before sending serialized 240-byte AppMessage chunks. It waits for installation confirmation after the final chunk and backs off rejected/timed-out versions. The watch writes an inactive persistence bank, validates the complete format and FNV-1a version, then atomically switches metadata to the new bank.
+- Schedule refreshes are rejected before transfer when service payloads are unexpectedly small, too many trains/stops cannot be encoded, the compact result is implausibly small, or it shrinks by more than 30% relative to the last good phone cache.
 - Cache compact live departures and the binary recurring timetable on the watch. Do not persist location coordinates or send them to `caltrain.app`.
 - Treat fields and error bodies as an undocumented, versionless contract. Parse defensively and retain the last useful cache.
 

@@ -6,6 +6,7 @@
 #include "app_state.h"
 
 typedef struct {
+  uint32_t request_id;
   int station;
   int32_t updated;
   int count;
@@ -19,4 +20,5 @@ typedef struct {
 } ScheduleMetaMessage;
 
 bool protocol_parse_live_response(const char *value, LiveResponse *response);
+bool protocol_parse_error_request_id(const char *value, uint32_t *request_id);
 bool protocol_parse_schedule_meta(const char *value, ScheduleMetaMessage *meta);

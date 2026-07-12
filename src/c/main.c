@@ -12,9 +12,12 @@
 #define REFRESH_MS (2 * 60 * 1000)
 #define RETRY_INITIAL_MS (30 * 1000)
 #define REQUEST_TIMEOUT_MS (15 * 1000)
+#define LIVE_CACHE_MAX_AGE_SECONDS (60 * 60)
+#define EMPTY_SCHEDULE_RETRY_SECONDS (15 * 60)
 #define SWIPE_MIN_PX 18
 #define DRAG_LOCK_PX 8
-#define SPRING_FRAME_MS 16
+#define SPRING_FRAME_MS 33
+#define SPRING_MAX_STEP_MS 50
 #define SPRING_PROJECT_MS 120
 #define SPRING_STIFFNESS 256
 #define SPRING_DAMPING 32
@@ -49,11 +52,14 @@ static int s_touch_velocity;
 static uint32_t s_backlight_on_at;
 static bool s_companion_ready;
 static uint32_t s_retry_ms = RETRY_INITIAL_MS;
+static uint32_t s_next_request_id;
+static uint32_t s_active_request_id;
+static int32_t s_schedule_refresh_at;
 static int32_t s_spring_position_q8;
 static int32_t s_spring_velocity_q8;
 static int32_t s_spring_target_q8;
 static uint32_t s_spring_last_at;
-static uint32_t s_spring_started_at;
+static uint32_t s_spring_elapsed_ms;
 
 typedef struct {
   ScreenId screen;
@@ -136,6 +142,7 @@ static void request_timeout_callback(void *context) {
   (void)context;
   s_request_timeout = NULL;
   if (s_state.sync_state != SYNC_REQUESTING) return;
+  s_active_request_id = 0;
   s_state.sync_state = SYNC_FAILED;
   app_state_set_status(&s_state,
     s_state.data_source == DATA_SOURCE_SCHEDULE ? "Offline schedule" :
@@ -144,16 +151,43 @@ static void request_timeout_callback(void *context) {
   mark_dirty();
 }
 
+static int merge_with_schedule(const Departure *primary, int primary_count,
+                               DataSource primary_source, int32_t now,
+                               Departure *departures) {
+  if (!s_schedule.data)
+    return app_state_merge_departures(primary, primary_count, primary_source,
+                                      NULL, 0, departures, MAX_DEPARTURES);
+
+  Departure scheduled[MAX_DEPARTURES];
+  int scheduled_count = schedule_store_departures(
+    &s_schedule, s_state.station, now, scheduled, MAX_DEPARTURES);
+  int count = app_state_merge_departures(
+    primary, primary_count, primary_source, scheduled, scheduled_count,
+    departures, MAX_DEPARTURES);
+  s_schedule_refresh_at = scheduled_count ? scheduled[0].departure + 121 :
+                          now + EMPTY_SCHEDULE_RETRY_SECONDS;
+  return count;
+}
+
 static bool apply_schedule(void) {
-  Departure departures[MAX_DEPARTURES];
-  int count = schedule_store_departures(&s_schedule, s_state.station,
-                                        (int32_t)time(NULL), departures,
-                                        MAX_DEPARTURES);
   if (!s_schedule.data) return false;
-  app_state_set_departures(&s_state, departures, count, DATA_SOURCE_SCHEDULE, 0);
+  Departure departures[MAX_DEPARTURES];
+  int32_t now = (int32_t)time(NULL);
+  int32_t updated = s_state.last_updated;
+  int count = schedule_store_departures(&s_schedule, s_state.station, now, departures,
+                                        MAX_DEPARTURES);
+  app_state_set_departures(&s_state, departures, count, DATA_SOURCE_SCHEDULE,
+                           updated);
   app_state_set_status(&s_state, count ? "Offline schedule" :
                        "No scheduled trains");
+  s_schedule_refresh_at = count ? departures[0].departure + 121 :
+                          now + EMPTY_SCHEDULE_RETRY_SECONDS;
   return true;
+}
+
+static bool live_data_expired(int32_t now) {
+  return s_state.last_updated > 0 && now >= s_state.last_updated &&
+         now - s_state.last_updated >= LIVE_CACHE_MAX_AGE_SECONDS;
 }
 
 static void load_best_departures(void) {
@@ -162,8 +196,13 @@ static void load_best_departures(void) {
   int32_t updated = 0;
   if (storage_load_live_departures(s_state.station, (int32_t)time(NULL),
                                    departures, &count, &updated) && count) {
-    app_state_set_departures(&s_state, departures, count,
-                             DATA_SOURCE_CACHED_LIVE, updated);
+    Departure merged[MAX_DEPARTURES];
+    int merged_count = merge_with_schedule(
+      departures, count, DATA_SOURCE_CACHED_LIVE, (int32_t)time(NULL), merged);
+    app_state_set_departures(&s_state, merged, merged_count,
+                             app_state_departure_source(
+                               merged, merged_count, DATA_SOURCE_CACHED_LIVE),
+                             updated);
     app_state_set_status(&s_state, "Cached");
   } else if (!apply_schedule()) {
     app_state_set_departures(&s_state, NULL, 0, DATA_SOURCE_NONE, 0);
@@ -213,6 +252,10 @@ static void request_departures(void) {
                         !s_state.nearest_resolved ? "@nearest" :
                         STATION_NAMES[s_state.station];
   dict_write_cstring(iterator, PROTOCOL_REQUEST, station);
+  s_next_request_id++;
+  if (!s_next_request_id) s_next_request_id++;
+  s_active_request_id = s_next_request_id;
+  dict_write_uint32(iterator, PROTOCOL_REQUEST_ID, s_active_request_id);
   dict_write_int32(iterator, PROTOCOL_SCHEDULE_VERSION,
                    (int32_t)schedule_store_version(&s_schedule));
   dict_write_end(iterator);
@@ -228,17 +271,25 @@ static void request_departures(void) {
 static void live_response_received(const char *value) {
   LiveResponse response;
   if (!protocol_parse_live_response(value, &response)) return;
+  if (!s_active_request_id || response.request_id != s_active_request_id) return;
   cancel_request_timeout();
+  s_active_request_id = 0;
   s_state.station = response.station;
   s_state.nearest_resolved = true;
   storage_save_last_station(response.station);
   storage_save_live_departures(response.station, response.departures,
                                response.count, response.updated);
-  if (response.count) {
-    app_state_set_departures(&s_state, response.departures, response.count,
-                             DATA_SOURCE_LIVE, response.updated);
+  Departure merged[MAX_DEPARTURES];
+  int merged_count = merge_with_schedule(
+    response.departures, response.count, DATA_SOURCE_LIVE,
+    (int32_t)time(NULL), merged);
+  if (merged_count) {
+    DataSource source = app_state_departure_source(
+      merged, merged_count, DATA_SOURCE_LIVE);
+    app_state_set_departures(&s_state, merged, merged_count, source,
+                             response.updated);
     app_state_set_status(&s_state, "Updated now");
-  } else if (!apply_schedule()) {
+  } else {
     app_state_set_departures(&s_state, NULL, 0, DATA_SOURCE_LIVE,
                              response.updated);
     app_state_set_status(&s_state, "No upcoming trains");
@@ -251,12 +302,23 @@ static void live_response_received(const char *value) {
 
 static void request_failed(void) {
   cancel_request_timeout();
+  s_active_request_id = 0;
   s_state.sync_state = SYNC_FAILED;
   app_state_set_status(&s_state,
     s_state.data_source == DATA_SOURCE_SCHEDULE ? "Offline schedule" :
     s_state.departure_count ? "Cached - update failed" : "Update failed");
   schedule_retry();
   mark_dirty();
+}
+
+static void send_schedule_status(const char *status, uint32_t version) {
+  DictionaryIterator *iterator;
+  if (app_message_outbox_begin(&iterator) != APP_MSG_OK || !iterator) return;
+  char value[32];
+  snprintf(value, sizeof(value), "%s,%lu", status, (unsigned long)version);
+  dict_write_cstring(iterator, PROTOCOL_SCHEDULE_STATUS, value);
+  dict_write_end(iterator);
+  app_message_outbox_send();
 }
 
 static void inbox_received(DictionaryIterator *iterator, void *context) {
@@ -270,16 +332,28 @@ static void inbox_received(DictionaryIterator *iterator, void *context) {
 
   if (response && response->type == TUPLE_CSTRING)
     live_response_received(response->value->cstring);
-  if (error) request_failed();
+  if (error && error->type == TUPLE_CSTRING) {
+    uint32_t request_id;
+    if (protocol_parse_error_request_id(error->value->cstring, &request_id) &&
+        request_id == s_active_request_id)
+      request_failed();
+  }
   if (meta_tuple && meta_tuple->type == TUPLE_CSTRING) {
     ScheduleMetaMessage meta;
-    if (protocol_parse_schedule_meta(meta_tuple->value->cstring, &meta))
-      schedule_store_begin_sync(&s_schedule, meta.version, meta.length, meta.chunks);
+    if (protocol_parse_schedule_meta(meta_tuple->value->cstring, &meta)) {
+      bool accepted = schedule_store_begin_sync(
+        &s_schedule, meta.version, meta.length, meta.chunks);
+      send_schedule_status(accepted ? "accepted" : "rejected", meta.version);
+    }
   }
   if (chunk && chunk_index && chunk->type == TUPLE_BYTE_ARRAY) {
     ScheduleChunkResult result = schedule_store_receive_chunk(
       &s_schedule, (uint8_t)chunk_index->value->int32,
       chunk->value->data, chunk->length);
+    if (result == SCHEDULE_CHUNK_REJECTED)
+      send_schedule_status("rejected", s_schedule.sync_version);
+    else if (result == SCHEDULE_CHUNK_INSTALLED)
+      send_schedule_status("installed", schedule_store_version(&s_schedule));
     if (result == SCHEDULE_CHUNK_INSTALLED &&
         (s_state.data_source == DATA_SOURCE_SCHEDULE || !s_state.departure_count)) {
       apply_schedule();
@@ -299,10 +373,9 @@ static void inbox_received(DictionaryIterator *iterator, void *context) {
 
 static void outbox_failed(DictionaryIterator *iterator, AppMessageResult reason,
                           void *context) {
-  (void)iterator;
   (void)reason;
   (void)context;
-  request_failed();
+  if (iterator && dict_find(iterator, PROTOCOL_REQUEST)) request_failed();
 }
 
 static void connection_changed(bool connected) {
@@ -311,6 +384,7 @@ static void connection_changed(bool connected) {
     s_companion_ready = false;
     cancel_refresh_timer();
     cancel_request_timeout();
+    s_active_request_id = 0;
     s_state.sync_state = SYNC_IDLE;
     app_state_set_status(&s_state,
       s_state.data_source == DATA_SOURCE_SCHEDULE ? "Offline schedule" :
@@ -323,6 +397,9 @@ static void connection_changed(bool connected) {
 }
 
 static void apply_station_choice(void) {
+  cancel_request_timeout();
+  s_active_request_id = 0;
+  s_state.sync_state = SYNC_IDLE;
   if (s_state.picker_selected == 0) {
     s_state.station_mode = STATION_MODE_NEAREST;
     s_state.nearest_resolved = false;
@@ -406,18 +483,22 @@ static uint32_t clock_ms(void) {
 }
 
 static void cancel_scroll_animation(void) {
-  if (!s_scroll_timer) return;
-  app_timer_cancel(s_scroll_timer);
-  s_scroll_timer = NULL;
+  if (s_scroll_timer) {
+    app_timer_cancel(s_scroll_timer);
+    s_scroll_timer = NULL;
+  }
 }
 
 static void scroll_animation_callback(void *context) {
   (void)context;
   s_scroll_timer = NULL;
   uint32_t now = clock_ms();
-  uint32_t dt = now - s_spring_last_at;
+  int32_t signed_dt = (int32_t)(now - s_spring_last_at);
+  uint32_t elapsed_dt = signed_dt > 0 ? (uint32_t)signed_dt : SPRING_FRAME_MS;
+  s_spring_elapsed_ms += elapsed_dt;
+  uint32_t dt = elapsed_dt;
   if (dt < 8) dt = 8;
-  if (dt > 32) dt = 32;
+  if (dt > SPRING_MAX_STEP_MS) dt = SPRING_MAX_STEP_MS;
   s_spring_last_at = now;
 
   int32_t error_q8 = s_spring_position_q8 - s_spring_target_q8;
@@ -428,16 +509,26 @@ static void scroll_animation_callback(void *context) {
   s_spring_position_q8 +=
     (int32_t)((int64_t)s_spring_velocity_q8 * dt / 1000);
 
+  int32_t next_error_q8 = s_spring_position_q8 - s_spring_target_q8;
+  if ((error_q8 == 0 && next_error_q8 != 0) ||
+      (error_q8 < 0 && next_error_q8 >= 0) ||
+      (error_q8 > 0 && next_error_q8 <= 0)) {
+    s_spring_position_q8 = s_spring_target_q8;
+    s_spring_velocity_q8 = 0;
+    next_error_q8 = 0;
+  }
+
   screens_set_scroll(&s_state, &s_layout,
                      (s_spring_position_q8 + 128) / 256);
   mark_dirty();
 
-  int32_t absolute_error = error_q8 < 0 ? -error_q8 : error_q8;
+  int32_t absolute_error = next_error_q8 < 0 ?
+                           -next_error_q8 : next_error_q8;
   int32_t absolute_velocity = s_spring_velocity_q8 < 0 ?
                               -s_spring_velocity_q8 : s_spring_velocity_q8;
   if ((absolute_error <= SPRING_SETTLE_POSITION_Q8 &&
        absolute_velocity <= SPRING_SETTLE_VELOCITY_Q8) ||
-      now - s_spring_started_at >= SPRING_MAX_MS) {
+      s_spring_elapsed_ms >= SPRING_MAX_MS) {
     screens_set_scroll(&s_state, &s_layout, s_spring_target_q8 / 256);
     mark_dirty();
     return;
@@ -463,7 +554,7 @@ static void start_scroll_animation(int velocity) {
   s_spring_velocity_q8 = velocity * 256;
   s_spring_target_q8 = target * 256;
   s_spring_last_at = clock_ms();
-  s_spring_started_at = s_spring_last_at;
+  s_spring_elapsed_ms = 0;
   if (position == target && abs(velocity) <= 6) {
     screens_set_scroll(&s_state, &s_layout, target);
     mark_dirty();
@@ -575,6 +666,7 @@ static void up_click(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer;
   (void)context;
   cancel_scroll_animation();
+  screens_snap_scroll(&s_state, &s_layout);
   screens_enter_button_mode(&s_state);
   move_selection(-1);
 }
@@ -583,6 +675,7 @@ static void down_click(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer;
   (void)context;
   cancel_scroll_animation();
+  screens_snap_scroll(&s_state, &s_layout);
   screens_enter_button_mode(&s_state);
   move_selection(1);
 }
@@ -591,6 +684,7 @@ static void select_click(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer;
   (void)context;
   cancel_scroll_animation();
+  screens_snap_scroll(&s_state, &s_layout);
   screens_enter_button_mode(&s_state);
   activate();
 }
@@ -616,9 +710,14 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
   int32_t now = (int32_t)time(NULL);
   if (s_state.screen == SCREEN_DEPARTURES) {
     if (s_state.data_source == DATA_SOURCE_SCHEDULE) {
-      apply_schedule();
+      if (!s_schedule_refresh_at || now >= s_schedule_refresh_at)
+        apply_schedule();
     } else if (s_state.data_source == DATA_SOURCE_LIVE ||
                s_state.data_source == DATA_SOURCE_CACHED_LIVE) {
+      if (live_data_expired(now) && apply_schedule()) {
+        mark_dirty();
+        return;
+      }
       Departure upcoming[MAX_DEPARTURES];
       int count = 0;
       int32_t cutoff = now - 120;
@@ -628,7 +727,17 @@ static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
       }
       DataSource source = s_state.data_source;
       int32_t updated = s_state.last_updated;
-      app_state_set_departures(&s_state, upcoming, count, source, updated);
+      if (s_schedule_refresh_at && now >= s_schedule_refresh_at) {
+        Departure merged[MAX_DEPARTURES];
+        count = merge_with_schedule(upcoming, count, source, now, merged);
+        source = app_state_departure_source(merged, count, source);
+        app_state_set_departures(&s_state, merged, count, source,
+                                 updated);
+      } else {
+        source = app_state_departure_source(upcoming, count, source);
+        app_state_set_departures(&s_state, upcoming, count, source,
+                                 updated);
+      }
       if (!count) apply_schedule();
     }
   } else if (s_state.screen == SCREEN_ROUTE) {

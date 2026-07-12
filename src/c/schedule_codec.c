@@ -109,7 +109,8 @@ int schedule_codec_departures(const uint8_t *bytes, uint16_t length,
           .departure = days[day].midnight + departure_minute * 60,
           .destination = destination,
           .minutes_late = 0,
-          .type = item[4] >> 5
+          .type = item[4] >> 5,
+          .source = DATA_SOURCE_SCHEDULE
         };
         insert_departure(departure, cutoff, departures, &count, capacity);
       }

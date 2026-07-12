@@ -6,7 +6,7 @@
 - **Category:** Daily
 - **Website:** https://caltrain.app/pebble
 - **Source:** https://github.com/Nicell/caltrain-app-pebble
-- **Version:** 1.1.0
+- **Version:** 1.2.0
 
 ## Description
 
@@ -14,7 +14,7 @@ Catch the right Caltrain from your wrist.
 
 Caltrain.app shows the next departures from your station in one fast, glanceable list. Choose a train to see its service type, destination, departure status, and a scrollable timeline of stops. Every touch gesture has an equivalent hardware-button action.
 
-When connected to your phone, the app can use a one-shot location lookup to select the nearest station and retrieve live departures, estimates, and delay information from Caltrain.app. Prefer a fixed station? Choose one once and the app remembers it.
+When connected to your phone, the app can use a one-shot location lookup to select the nearest station and retrieve live departures, estimates, and delay information from Caltrain.app. Live estimates are combined with future scheduled trains, so service remains visible before it departs San Francisco or San Jose and you can scroll farther ahead. Prefer a fixed station? Choose one once and the app remembers it.
 
 The app is also designed to remain useful when your phone or internet is unavailable. It remembers your last station, retains still-upcoming live results, and stores a compact Caltrain timetable directly on the watch. Offline departures are clearly labeled as scheduled rather than real-time.
 
@@ -26,7 +26,7 @@ Unofficial community app. Not affiliated with or endorsed by Caltrain. Data prov
 
 ## Release notes
 
-Touch scrolling now follows your finger and settles naturally based on swipe velocity, while hardware-button navigation remains fully supported. The route timeline can passively follow a train's progress and resumes automatically after manual browsing. This release also refines boarding markers, tap targets, clipping and progress indicators, and expands Time 2 to three departure rows and five station-picker rows.
+Live estimates now merge with the on-watch schedule to show future trains before they leave their origin. Touch scrolling follows your finger, provides natural boundary feedback, and settles based on swipe velocity, while hardware-button navigation remains fully supported. This release also improves stale-response handling, offline reliability, timetable transfer, flash-write frequency, and route tracking.
 
 ## Asset checklist
 

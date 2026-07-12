@@ -11,7 +11,7 @@ A fast Caltrain departures app for Pebble Round 2 and Pebble Time 2. It pairs a 
 
 - Picks the nearest station using a one-shot, low-accuracy phone location lookup.
 - Lets you override automatic location with a preferred station.
-- Shows up to ten upcoming departures with live estimates and delays from [Caltrain.app](https://caltrain.app/).
+- Shows up to 16 chronological departures, combining live estimates with scheduled future trains.
 - Opens each train into an overview and scrollable route timeline.
 - Falls back to cached live departures, then an on-watch network timetable, when the phone or internet is unavailable.
 - Remembers the last resolved station so the app remains useful while disconnected.
@@ -22,7 +22,9 @@ A fast Caltrain departures app for Pebble Round 2 and Pebble Time 2. It pairs a 
 
 With a phone connection, the bundled PebbleKit JS component can resolve the nearest station and retrieve current train information. Raw coordinates are used only to choose the nearest station: they are not stored and are not sent to Caltrain.app.
 
-The watch also stores a compact network-wide weekday/weekend timetable. When live data is unavailable it first shows still-useful cached departures, then scheduled departures from that local timetable. Offline information is labeled `OFFLINE SCHEDULE` so scheduled times are never presented as real-time predictions.
+The watch also stores a compact network-wide weekday/weekend timetable. While connected, it merges that timetable with live results so upcoming trains remain visible before they leave their origin; live estimates replace matching scheduled rows as soon as they become active. The list retains the same service-type and train-number presentation regardless of where each row came from.
+
+When live data is unavailable, the watch first uses cached predictions fetched within the last hour and fills remaining space from the local timetable. A schedule-only disconnected list is labeled `OFFLINE SCHEDULE`, so scheduled times are never presented as real-time predictions.
 
 The watch requests live data on launch, station change, and reconnection, then at most every two minutes while open. Failed requests use an increasing retry delay. The recurring timetable is checked no more than once every seven days and transferred only when its version changes.
 
@@ -35,7 +37,7 @@ The watch requests live data on launch, station change, and reconnection, then a
 | Open / choose | Tap or swipe left on an item | Select |
 | Back / exit | Swipe right | Back |
 
-Touch scroll follows the finger and snaps cleanly to rows. Touch input hides the button-focus highlight; pressing Up, Down, or Select restores it automatically. On the departures screen, tap the fixed station header to choose a preferred station or return to automatic nearest-station selection.
+Touch scroll follows the finger, provides resisted boundary feedback, and snaps cleanly to rows at PebbleOS's 30 Hz animation cadence. Touch input hides the button-focus highlight; pressing Up, Down, or Select restores it automatically. On the departures screen, tap the fixed station header to choose a preferred station or return to automatic nearest-station selection.
 
 ## Build and test
 
@@ -68,11 +70,11 @@ Networking and location require the paired phone's PebbleKit JS bridge. The watc
 
 ## Implementation
 
-The production watch code is native C. It uses one Pebble `Window` per screen so PebbleOS owns transitions and input routing. The current build has a total RAM footprint of about 20 KB on both platforms.
+The production watch code is native C. It uses one Pebble `Window` per screen so PebbleOS owns transitions and input routing. The current build has a total RAM footprint of about 22 KB on both platforms.
 
-The watch sends its station request and timetable version over AppMessage. PebbleKit JS performs the one-shot phone location lookup, fetches the Caltrain.app live payload, filters it to at most ten upcoming departures, and returns a compact response. It separately compacts the full standard schedule into a deduplicated network-wide binary timetable of roughly 8 KB.
+The watch sends a request ID, station request, and timetable version over AppMessage. PebbleKit JS performs the one-shot phone location lookup, fetches the Caltrain.app live payload, filters it to at most ten upcoming active departures, and returns a correlated compact response. Delayed responses for superseded station requests are ignored. It separately compacts the full standard schedule into a deduplicated network-wide binary timetable of roughly 8 KB. The watch merges matching live and scheduled trains by number and time, preferring the live estimate, then fills the list to at most 16 rows with future scheduled service.
 
-Timetable transfer uses 240-byte chunks and two persistence banks. The watch validates a complete FNV-versioned transfer before switching banks, so a phone disconnect cannot replace the last good schedule with a partial update.
+Timetable transfer uses 240-byte chunks and two persistence banks. The phone waits for explicit watch acceptance before sending chunks and for installation confirmation before declaring success. The watch validates a complete FNV-versioned transfer before switching banks, so a phone disconnect or malformed refresh cannot replace the last good schedule.
 
 - [`docs/API.md`](docs/API.md) documents the discovered Caltrain.app endpoints and payloads.
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) describes native/phone module boundaries.

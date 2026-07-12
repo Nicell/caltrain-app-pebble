@@ -61,6 +61,69 @@ void app_state_set_departures(AppState *state, const Departure *departures,
   else app_state_update_visible_start(state);
 }
 
+static void insert_departure(Departure departure, Departure *departures,
+                             int *count, int capacity) {
+  int index;
+  if (*count < capacity) {
+    index = (*count)++;
+  } else {
+    if (departure.departure >= departures[capacity - 1].departure) return;
+    index = capacity - 1;
+  }
+  departures[index] = departure;
+  while (index > 0 &&
+         departures[index].departure < departures[index - 1].departure) {
+    Departure swap = departures[index - 1];
+    departures[index - 1] = departures[index];
+    departures[index] = swap;
+    index--;
+  }
+}
+
+static bool scheduled_matches_primary(const Departure *scheduled,
+                                      const Departure *primary,
+                                      int primary_count) {
+  for (int index = 0; index < primary_count; index++) {
+    if (primary[index].source == DATA_SOURCE_SCHEDULE ||
+        primary[index].number != scheduled->number) continue;
+    int32_t primary_scheduled = primary[index].departure -
+                                primary[index].minutes_late * 60;
+    int32_t difference = primary_scheduled - scheduled->departure;
+    if (difference < 0) difference = -difference;
+    if (difference <= 30 * 60) return true;
+  }
+  return false;
+}
+
+int app_state_merge_departures(const Departure *primary, int primary_count,
+                               DataSource primary_source,
+                               const Departure *scheduled, int scheduled_count,
+                               Departure *departures, int capacity) {
+  if (!departures || capacity < 1) return 0;
+  if (!primary || primary_count < 0) primary_count = 0;
+  if (!scheduled || scheduled_count < 0) scheduled_count = 0;
+  int count = 0;
+  for (int index = 0; index < primary_count; index++) {
+    if (primary[index].source == DATA_SOURCE_SCHEDULE) continue;
+    Departure departure = primary[index];
+    departure.source = primary_source;
+    insert_departure(departure, departures, &count, capacity);
+  }
+  for (int index = 0; index < scheduled_count; index++) {
+    if (!scheduled_matches_primary(&scheduled[index], primary, primary_count))
+      insert_departure(scheduled[index], departures, &count, capacity);
+  }
+  return count;
+}
+
+DataSource app_state_departure_source(const Departure *departures, int count,
+                                      DataSource primary_source) {
+  for (int index = 0; departures && index < count; index++) {
+    if (departures[index].source != DATA_SOURCE_SCHEDULE) return primary_source;
+  }
+  return count ? DATA_SOURCE_SCHEDULE : primary_source;
+}
+
 void app_state_move_departure(AppState *state, int delta) {
   state->selected += delta;
   if (state->selected < -1) state->selected = -1;
@@ -91,7 +154,9 @@ bool app_state_open_selected_departure(AppState *state) {
     return false;
   state->active_departure = state->departures[state->selected];
   state->active_station = state->station;
-  state->active_data_source = state->data_source;
+  state->active_data_source = state->active_departure.source ?
+                              (DataSource)state->active_departure.source :
+                              state->data_source;
   state->active_updated = state->last_updated;
   state->route_count = 0;
   state->route_boarding_index = 0;

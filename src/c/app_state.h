@@ -6,7 +6,7 @@
 
 #include "stations.generated.h"
 
-#define MAX_DEPARTURES 10
+#define MAX_DEPARTURES 16
 #define MAX_ROUTE_STOPS 31
 #define PICKER_COUNT (STATION_COUNT + 1)
 #define PICKER_VISIBLE_ROWS 5
@@ -48,6 +48,7 @@ typedef struct {
   uint8_t destination;
   uint8_t minutes_late;
   uint8_t type;
+  uint8_t source;
 } Departure;
 
 typedef struct {
@@ -95,6 +96,12 @@ void app_state_init(AppState *state, int station, StationMode station_mode);
 void app_state_set_status(AppState *state, const char *status);
 void app_state_set_departures(AppState *state, const Departure *departures,
                               int count, DataSource source, int32_t updated);
+int app_state_merge_departures(const Departure *primary, int primary_count,
+                               DataSource primary_source,
+                               const Departure *scheduled, int scheduled_count,
+                               Departure *departures, int capacity);
+DataSource app_state_departure_source(const Departure *departures, int count,
+                                      DataSource primary_source);
 void app_state_move_departure(AppState *state, int delta);
 void app_state_move_picker(AppState *state, int delta);
 void app_state_update_visible_start(AppState *state);

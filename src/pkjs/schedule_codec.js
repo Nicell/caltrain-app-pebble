@@ -29,7 +29,7 @@ function trainTypeCode(type) {
     return 0;
 }
 
-function compactDepartures(trains, station, nowMs) {
+function compactDepartures(trains, station, nowMs, requestId) {
     const now = nowMs === undefined ? Date.now() : nowMs;
     const departures = [];
     for (let index = 0; index < trains.length; index++) {
@@ -57,7 +57,8 @@ function compactDepartures(trains, station, nowMs) {
     }
     departures.sort(function (left, right) { return left[2] - right[2]; });
     departures.splice(MAX_DEPARTURES);
-    const fields = [station, Math.floor(now / 1000), departures.length];
+    const fields = [requestId >>> 0, station, Math.floor(now / 1000),
+        departures.length];
     for (let index = 0; index < departures.length; index++)
         Array.prototype.push.apply(fields, departures[index]);
     return fields.join(",");
@@ -80,13 +81,23 @@ function writeU16(bytes, value) {
 
 function compactScheduleTemplate(payload) {
     const trains = payload && payload.data && payload.data.trains || [];
+    if (!trains.length)
+        throw new Error("empty schedule template");
     const bytes = [0, 0];
     let count = 0;
+    let skipped = 0;
+    let inputStops = 0;
+    let encodedStops = 0;
     for (let trainIndex = 0; trainIndex < trains.length; trainIndex++) {
         const train = trains[trainIndex];
         const rawStops = train.stops || [];
-        if (!rawStops.length || rawStops.length > 32)
+        inputStops += rawStops.length;
+        const trainNumber = Number(train.number);
+        if (!rawStops.length || rawStops.length > 32 ||
+            !isFinite(trainNumber) || trainNumber <= 0 || trainNumber > 65535) {
+            skipped++;
             continue;
+        }
         const stations = [];
         const times = [];
         let valid = true;
@@ -102,8 +113,10 @@ function compactScheduleTemplate(payload) {
             stations.push(index);
             times.push(minute);
         }
-        if (!valid)
+        if (!valid) {
+            skipped++;
             continue;
+        }
         if (times[0] < 3 * 60)
             times[0] += 24 * 60;
         for (let stopIndex = 1; stopIndex < times.length; stopIndex++) {
@@ -114,9 +127,12 @@ function compactScheduleTemplate(payload) {
                 break;
             }
         }
-        if (!valid || times[0] > 65535)
+        if (!valid || times[0] > 65535) {
+            skipped++;
             continue;
-        writeU16(bytes, Number(train.number) || 0);
+        }
+        encodedStops += rawStops.length;
+        writeU16(bytes, trainNumber);
         writeU16(bytes, times[0]);
         bytes.push((trainTypeCode(train.type) << 5) | (stations.length - 1));
         bytes.push(stations[0]);
@@ -128,6 +144,13 @@ function compactScheduleTemplate(payload) {
     }
     bytes[0] = count & 255;
     bytes[1] = (count >>> 8) & 255;
+    const allowedSkipped = Math.max(2, Math.floor(trains.length * 0.05));
+    const allowedSkippedStops = Math.max(10, Math.floor(inputStops * 0.05));
+    if (!count || skipped > allowedSkipped ||
+        inputStops - encodedStops > allowedSkippedStops)
+        throw new Error("schedule template rejected: encoded " + count +
+                        " of " + trains.length + " trains and " + encodedStops +
+                        " of " + inputStops + " stops");
     return bytes;
 }
 
@@ -150,9 +173,19 @@ function compactSchedule(weekdayPayload, saturdayPayload, sundayPayload) {
         weekdayPayload, weekdayPayload, saturdayPayload];
     const templates = [];
     const templateHex = [];
+    const encodedSource = [];
+    const encodedTemplates = [];
     const dayMap = [];
     for (let day = 0; day < source.length; day++) {
-        const template = compactScheduleTemplate(source[day]);
+        let sourceIndex = encodedSource.indexOf(source[day]);
+        let template;
+        if (sourceIndex >= 0) {
+            template = encodedTemplates[sourceIndex];
+        } else {
+            template = compactScheduleTemplate(source[day]);
+            encodedSource.push(source[day]);
+            encodedTemplates.push(template);
+        }
         const hex = bytesToHex(template);
         let index = templateHex.indexOf(hex);
         if (index < 0) {

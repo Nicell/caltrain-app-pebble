@@ -2,7 +2,7 @@
   "name": "caltrain-pebble",
   "description": "A fast, offline-capable Caltrain departures app for Pebble Round 2 and Time 2.",
   "author": "Nick Winans",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "license": "MIT",
   "homepage": "https://caltrain.app/pebble",
   "repository": {
@@ -48,7 +48,9 @@
       "SCHEDULE_VERSION": 5,
       "SCHEDULE_META": 6,
       "SCHEDULE_CHUNK": 7,
-      "SCHEDULE_CHUNK_INDEX": 8
+      "SCHEDULE_CHUNK_INDEX": 8,
+      "REQUEST_ID": 9,
+      "SCHEDULE_STATUS": 10
     },
     "resources": {
       "media": [

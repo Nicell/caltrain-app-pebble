@@ -2,6 +2,14 @@
 
 All notable changes to Caltrain.app for Pebble will be documented here.
 
+## 1.2.0 — 2026-07-11
+
+- Merged live estimates with future scheduled service in a chronological list of up to 16 departures, covering the active-feed gap at terminal and nearby stations.
+- Added correlated live-data requests so delayed responses cannot overwrite a newer station choice.
+- Reduced flash writes, expired cached predictions after one hour, and avoided full offline timetable scans every minute.
+- Added acknowledged, backoff-aware timetable transfer and defensive schedule completeness validation.
+- Tuned touch scrolling to PebbleOS's 30 Hz cadence, added resisted boundary feedback, and reduced repeated time-formatting work.
+
 ## 1.1.0 — 2026-07-11
 
 - Added direct, finger-following touch scrolling with velocity-aware spring snapping while preserving complete hardware-button navigation.

@@ -58,14 +58,17 @@ bool protocol_parse_live_response(const char *value, LiveResponse *response) {
   char buffer[512];
   snprintf(buffer, sizeof(buffer), "%s", value);
   char *cursor = buffer;
+  char *request_id_text = next_token(&cursor);
   char *station = next_token(&cursor);
   char *updated_text = next_token(&cursor);
   char *count_text = next_token(&cursor);
-  uint32_t updated, count;
+  uint32_t request_id, updated, count;
   int station_id = station ? station_index(station) : -1;
-  if (station_id < 0 || !parse_uint(updated_text, &updated) ||
+  if (!parse_uint(request_id_text, &request_id) || !request_id ||
+      station_id < 0 || !parse_uint(updated_text, &updated) || !updated ||
       !parse_uint(count_text, &count) || count > MAX_DEPARTURES)
     return false;
+  response->request_id = request_id;
   response->station = station_id;
   response->updated = (int32_t)updated;
   response->count = (int)count;
@@ -87,8 +90,20 @@ bool protocol_parse_live_response(const char *value, LiveResponse *response) {
       .departure = (int32_t)departure,
       .destination = (uint8_t)destination,
       .minutes_late = (uint8_t)late,
-      .type = (uint8_t)type
+      .type = (uint8_t)type,
+      .source = DATA_SOURCE_LIVE
     };
   }
   return cursor == NULL;
+}
+
+bool protocol_parse_error_request_id(const char *value, uint32_t *request_id) {
+  if (!value || !request_id) return false;
+  const char *separator = strchr(value, '|');
+  if (!separator || separator == value || separator - value >= 16) return false;
+  char buffer[16];
+  size_t length = (size_t)(separator - value);
+  memcpy(buffer, value, length);
+  buffer[length] = '\0';
+  return parse_uint(buffer, request_id) && *request_id != 0;
 }
