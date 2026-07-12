@@ -662,30 +662,32 @@ static void touch_handler(const TouchEvent *event, void *context) {
   }
 }
 
+static void prepare_button_input(void) {
+  cancel_scroll_animation();
+  // Snapping derives focus from scroll position, so only do it when leaving
+  // touch mode. Repeating it in button mode would reset rows sharing a window.
+  if (s_state.touch_mode) screens_snap_scroll(&s_state, &s_layout);
+  screens_enter_button_mode(&s_state);
+}
+
 static void up_click(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer;
   (void)context;
-  cancel_scroll_animation();
-  screens_snap_scroll(&s_state, &s_layout);
-  screens_enter_button_mode(&s_state);
+  prepare_button_input();
   move_selection(-1);
 }
 
 static void down_click(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer;
   (void)context;
-  cancel_scroll_animation();
-  screens_snap_scroll(&s_state, &s_layout);
-  screens_enter_button_mode(&s_state);
+  prepare_button_input();
   move_selection(1);
 }
 
 static void select_click(ClickRecognizerRef recognizer, void *context) {
   (void)recognizer;
   (void)context;
-  cancel_scroll_animation();
-  screens_snap_scroll(&s_state, &s_layout);
-  screens_enter_button_mode(&s_state);
+  prepare_button_input();
   activate();
 }
 

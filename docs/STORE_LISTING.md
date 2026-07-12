@@ -6,7 +6,7 @@
 - **Category:** Daily
 - **Website:** https://caltrain.app/pebble
 - **Source:** https://github.com/Nicell/caltrain-app-pebble
-- **Version:** 1.2.0
+- **Version:** 1.2.1
 
 ## Description
 
@@ -26,7 +26,7 @@ Unofficial community app. Not affiliated with or endorsed by Caltrain. Data prov
 
 ## Release notes
 
-Live estimates now merge with the on-watch schedule to show future trains before they leave their origin. Touch scrolling follows your finger, provides natural boundary feedback, and settles based on swipe velocity, while hardware-button navigation remains fully supported. This release also improves stale-response handling, offline reliability, timetable transfer, flash-write frequency, and route tracking.
+Fixes hardware-button navigation resetting focus to the first visible row before repeated Up, Down, or Select actions. Switching from touch scrolling to buttons still snaps cleanly while existing button selections now remain stable.
 
 ## Asset checklist
 

@@ -2,6 +2,11 @@
 
 All notable changes to Caltrain.app for Pebble will be documented here.
 
+## 1.2.1 — 2026-07-11
+
+- Fixed hardware-button focus resetting to the first visible row before every Up, Down, or Select action.
+- Preserved scroll snapping when switching from touch input to hardware buttons without disturbing an existing button selection.
+
 ## 1.2.0 — 2026-07-11
 
 - Merged live estimates with future scheduled service in a chronological list of up to 16 departures, covering the active-feed gap at terminal and nearby stations.
