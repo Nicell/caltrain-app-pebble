@@ -3,7 +3,9 @@
 #include <string.h>
 
 #include "app_state.h"
+#include "protocol.h"
 #include "schedule_codec.h"
+#include "spring.h"
 
 static void test_stable_detail_copy(void) {
   AppState state;
@@ -96,6 +98,56 @@ static void test_live_schedule_merge(void) {
          DATA_SOURCE_SCHEDULE);
 }
 
+static void test_severe_delay_service_day_merge(void) {
+  const int delays[] = {31, 100, 130, 255};
+  for (unsigned index = 0; index < sizeof(delays) / sizeof(delays[0]); index++) {
+    int32_t scheduled_time = 2000000 + (int32_t)index * 1000;
+    Departure live = {
+      .number = 638,
+      .departure = scheduled_time + delays[index] * 60,
+      .destination = 24,
+      .minutes_late = (uint8_t)delays[index],
+      .type = 1,
+      .source = DATA_SOURCE_LIVE
+    };
+    Departure scheduled[] = {
+      { .number = 638, .departure = scheduled_time, .destination = 24,
+        .type = 1, .source = DATA_SOURCE_SCHEDULE },
+      { .number = 638, .departure = scheduled_time + 24 * 60 * 60,
+        .destination = 24, .type = 1, .source = DATA_SOURCE_SCHEDULE }
+    };
+    Departure merged[MAX_DEPARTURES];
+    int count = app_state_merge_departures(
+      &live, 1, DATA_SOURCE_LIVE, scheduled, 2, merged, MAX_DEPARTURES);
+    assert(count == 2);
+    assert(merged[0].number == 638);
+    assert(merged[0].source == DATA_SOURCE_LIVE);
+    assert(merged[0].minutes_late == delays[index]);
+    assert(merged[1].source == DATA_SOURCE_SCHEDULE);
+  }
+
+  // The same occurrence still merges when its delay pushes the estimate over
+  // midnight; tomorrow's reuse of the train number remains a separate row.
+  int32_t before_midnight = 10 * 24 * 60 * 60 - 10 * 60;
+  Departure crossing = {
+    .number = 174, .departure = before_midnight + 130 * 60,
+    .destination = 24, .minutes_late = 130,
+    .type = 1, .source = DATA_SOURCE_LIVE
+  };
+  Departure days[] = {
+    { .number = 174, .departure = before_midnight, .destination = 24,
+      .type = 1, .source = DATA_SOURCE_SCHEDULE },
+    { .number = 174, .departure = before_midnight + 24 * 60 * 60,
+      .destination = 24, .type = 1, .source = DATA_SOURCE_SCHEDULE }
+  };
+  Departure merged[MAX_DEPARTURES];
+  int count = app_state_merge_departures(
+    &crossing, 1, DATA_SOURCE_LIVE, days, 2, merged, MAX_DEPARTURES);
+  assert(count == 2);
+  assert(merged[0].source == DATA_SOURCE_LIVE);
+  assert(merged[1].source == DATA_SOURCE_SCHEDULE);
+}
+
 static void test_route_auto_follow(void) {
   AppState state;
   app_state_init(&state, 15, STATION_MODE_PREFERRED);
@@ -183,13 +235,83 @@ static void test_schedule_decoder(void) {
   assert(!schedule_codec_index(invalid, sizeof(invalid), &index));
 }
 
+static void test_live_and_detail_protocol_validation(void) {
+  LiveResponse live;
+  assert(protocol_parse_live_response(
+    "9,Palo Alto,1700000000,1,638,24,1700015300,255,1", &live));
+  assert(live.request_id == 9);
+  assert(live.station == 15);
+  assert(live.departures[0].minutes_late == 255);
+  assert(!protocol_parse_live_response(
+    "9,Palo Alto,1700000000,1,638,24,1700015300,256,1", &live));
+
+  DetailResponse detail;
+  assert(protocol_parse_detail_response(
+    "10,638,1700000000,3,0,120,15,125,24,130", &detail));
+  assert(detail.request_id == 10);
+  assert(detail.train_number == 638);
+  assert(detail.count == 3);
+  assert(detail.stops[1].station == 15);
+  assert(detail.stops[1].minutes_late == 125);
+  assert(!protocol_parse_detail_response(
+    "10,638,1700000000,2,15,1,15,2", &detail));
+  assert(!protocol_parse_detail_response(
+    "10,638,1700000000,1,15,1,24,2", &detail));
+  assert(!protocol_parse_detail_response(
+    "10,638,1700000000,1,15,256", &detail));
+}
+
+static int rounded_q8(int32_t value) {
+  return (value + 128) / 256;
+}
+
+static void assert_monotonic_spring(int from, int to, int stiffness,
+                                    int damping) {
+  const uint32_t frame_times[] = {38, 35, 34, 33, 38, 39, 38, 39, 39, 33};
+  int32_t position = from * 256;
+  int32_t velocity = 0;
+  int previous = from;
+  for (unsigned index = 0;
+       index < sizeof(frame_times) / sizeof(frame_times[0]); index++) {
+    spring_advance_q8(&position, &velocity, to * 256,
+                      frame_times[index], stiffness, damping);
+    int rendered = rounded_q8(position);
+    if (to > from) {
+      assert(rendered >= previous);
+      assert(rendered <= to);
+    } else {
+      assert(rendered <= previous);
+      assert(rendered >= to);
+    }
+    previous = rendered;
+  }
+}
+
+static void test_spring_frame_stability(void) {
+  // Button spring constants previously reversed by a pixel at 34-40 ms.
+  assert_monotonic_spring(0, 36, 400, 40);
+  assert_monotonic_spring(36, 0, 400, 40);
+  // The shared touch spring uses these constants and the same integrator.
+  assert_monotonic_spring(0, 50, 256, 32);
+  assert_monotonic_spring(50, 0, 256, 32);
+
+  // A capped delayed frame must remain bounded and move toward the target.
+  int32_t position = 0;
+  int32_t velocity = 0;
+  spring_advance_q8(&position, &velocity, 36 * 256, 50, 400, 40);
+  assert(position > 0 && position <= 36 * 256);
+}
+
 int main(void) {
   test_stable_detail_copy();
   test_selection_windows();
   test_touch_scroll_state();
   test_live_schedule_merge();
+  test_severe_delay_service_day_merge();
   test_route_auto_follow();
   test_schedule_decoder();
+  test_live_and_detail_protocol_validation();
+  test_spring_frame_stability();
   puts("native model tests passed");
   return 0;
 }

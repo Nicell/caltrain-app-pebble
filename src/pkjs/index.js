@@ -12,18 +12,36 @@ function sendError(station, requestId, error) {
 
 function loadDepartures(station, requestId) {
     console.log("Loading compact departures for " + station);
-    api.fetchActive(function (error, payload) {
+    api.fetchActive(function (error, payload, fetchedAt) {
         if (error) {
             sendError(station, requestId, error);
             return;
         }
         try {
             const encoded = codec.compactDepartures(
-                payload.data || [], station, undefined, requestId);
+                payload.data || [], station, fetchedAt, requestId);
             console.log("Sending " + encoded.length + " byte departure response");
             transport.sendValue(KEYS.RESPONSE, encoded);
         } catch (encodeError) {
             sendError(station, requestId, encodeError);
+        }
+    });
+}
+
+function loadTrainDetail(trainNumber, requestId) {
+    console.log("Loading compact detail for train " + trainNumber);
+    api.fetchTrain(trainNumber, function (error, train, fetchedAt) {
+        if (error) {
+            sendError("train " + trainNumber, requestId, error);
+            return;
+        }
+        try {
+            const encoded = codec.compactTrainDetail(
+                train, fetchedAt, requestId);
+            console.log("Sending " + encoded.length + " byte detail response");
+            transport.sendValue(KEYS.DETAIL_RESPONSE, encoded);
+        } catch (encodeError) {
+            sendError("train " + trainNumber, requestId, encodeError);
         }
     });
 }
@@ -61,11 +79,17 @@ if (typeof Pebble !== "undefined") {
             event.payload, "SCHEDULE_STATUS", KEYS.SCHEDULE_STATUS);
         if (scheduleStatus !== undefined)
             transport.handleScheduleStatus(scheduleStatus);
+        const requestId = payloadValue(
+            event.payload, "REQUEST_ID", KEYS.REQUEST_ID) >>> 0;
+        const trainNumber = payloadValue(
+            event.payload, "DETAIL_REQUEST", KEYS.DETAIL_REQUEST);
+        if (trainNumber !== undefined && requestId) {
+            loadTrainDetail(Number(trainNumber), requestId);
+            return;
+        }
         const station = payloadValue(event.payload, "REQUEST", KEYS.REQUEST);
         if (!station)
             return;
-        const requestId = payloadValue(
-            event.payload, "REQUEST_ID", KEYS.REQUEST_ID) >>> 0;
         if (!requestId)
             return;
         loadRequest(station, payloadValue(event.payload, "SCHEDULE_VERSION",
@@ -77,6 +101,7 @@ if (typeof Pebble !== "undefined") {
 module.exports = {
     closestStation: api.closestStation,
     compactDepartures: codec.compactDepartures,
+    compactTrainDetail: codec.compactTrainDetail,
     compactSchedule: codec.compactSchedule,
     compactScheduleTemplate: codec.compactScheduleTemplate,
     payloadValue,

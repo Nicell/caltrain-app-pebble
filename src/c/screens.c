@@ -240,7 +240,7 @@ void screens_enter_button_mode(AppState *state) {
 }
 
 static bool set_scroll_position(AppState *state, const UiLayout *layout,
-                                int position) {
+                                int position, bool update_selection) {
   int limit = screens_scroll_limit(state, layout);
   position = clamp_scroll(position, -OVERSCROLL_MAX_PX,
                           limit + OVERSCROLL_MAX_PX);
@@ -249,19 +249,22 @@ static bool set_scroll_position(AppState *state, const UiLayout *layout,
     int previous = state->departure_scroll_px;
     state->departure_scroll_px = position;
     state->visible_start = logical / layout->departure_row_height;
-    state->selected = logical == 0 ? -1 : state->visible_start;
+    if (update_selection)
+      state->selected = logical == 0 ? -1 : state->visible_start;
     return previous != position;
   }
   if (state->screen == SCREEN_STATIONS) {
     int previous = state->picker_scroll_px;
     state->picker_scroll_px = position;
-    state->picker_selected = logical / layout->picker_row_height;
+    if (update_selection)
+      state->picker_selected = logical / layout->picker_row_height;
     return previous != position;
   }
   if (state->screen == SCREEN_ROUTE) {
     int previous = state->route_scroll_px;
     state->route_scroll_px = position;
-    state->route_selected = logical / ROUTE_ROW_HEIGHT;
+    if (update_selection)
+      state->route_selected = logical / ROUTE_ROW_HEIGHT;
     return previous != position;
   }
   return false;
@@ -289,12 +292,17 @@ bool screens_scroll_by(AppState *state, const UiLayout *layout, int delta_px) {
     else if (next > limit)
       next = limit + resisted_delta(next - limit);
   }
-  return set_scroll_position(state, layout, next);
+  return set_scroll_position(state, layout, next, true);
 }
 
 bool screens_set_scroll(AppState *state, const UiLayout *layout, int position) {
   screens_enter_touch_mode(state);
-  return set_scroll_position(state, layout, position);
+  return set_scroll_position(state, layout, position, true);
+}
+
+bool screens_set_scroll_visual(AppState *state, const UiLayout *layout,
+                               int position) {
+  return set_scroll_position(state, layout, position, false);
 }
 
 static int snap_to_row(int value, int row_height) {
@@ -312,5 +320,5 @@ void screens_snap_scroll(AppState *state, const UiLayout *layout) {
   } else if (state->screen == SCREEN_ROUTE) {
     position = snap_to_row(position, ROUTE_ROW_HEIGHT);
   }
-  set_scroll_position(state, layout, position);
+  set_scroll_position(state, layout, position, true);
 }

@@ -1,7 +1,12 @@
 const STATIONS = require("./stations.generated");
 
 const API_ACTIVE_TRAINS = "https://api.caltrain.app/v1/caltrain/trains/active";
+const API_TRAIN = "https://api.caltrain.app/v1/caltrain/trains/";
 const API_SCHEDULE = "https://api.caltrain.app/v1/caltrain/schedule?date=";
+const ACTIVE_CACHE_MAX_AGE_MS = 2 * 60 * 1000;
+
+let activeCache = null;
+let activeCallbacks = null;
 
 function closestStation(latitude, longitude) {
     const latitudeRadians = latitude * Math.PI / 180;
@@ -41,7 +46,67 @@ function fetchJson(url, timeout, callback) {
 }
 
 function fetchActive(callback) {
-    fetchJson(API_ACTIVE_TRAINS, 10000, callback);
+    const now = Date.now();
+    if (activeCache && now >= activeCache.fetchedAt &&
+        now - activeCache.fetchedAt < ACTIVE_CACHE_MAX_AGE_MS) {
+        callback(null, activeCache.payload, activeCache.fetchedAt);
+        return;
+    }
+    if (activeCallbacks) {
+        activeCallbacks.push(callback);
+        return;
+    }
+    activeCallbacks = [callback];
+    fetchJson(API_ACTIVE_TRAINS, 10000, function (error, payload) {
+        const callbacks = activeCallbacks;
+        activeCallbacks = null;
+        let fetchedAt = Date.now();
+        if (!error && (!payload || !Array.isArray(payload.data)))
+            error = new Error("invalid active response");
+        if (!error) {
+            activeCache = { payload: payload, fetchedAt: fetchedAt };
+        } else {
+            fetchedAt = 0;
+        }
+        for (let index = 0; index < callbacks.length; index++)
+            callbacks[index](error, payload, fetchedAt);
+    });
+}
+
+function activeTrain(payload, trainNumber) {
+    const trains = payload && payload.data || [];
+    for (let index = 0; index < trains.length; index++) {
+        if (Number(trains[index].number) === Number(trainNumber))
+            return trains[index];
+    }
+    return null;
+}
+
+function fetchTrain(trainNumber, callback) {
+    fetchActive(function (activeError, payload, fetchedAt) {
+        if (!activeError) {
+            const cached = activeTrain(payload, trainNumber);
+            if (cached) {
+                callback(null, cached, fetchedAt);
+                return;
+            }
+        }
+        fetchJson(API_TRAIN + encodeURIComponent(trainNumber), 10000,
+                  function (error, detailPayload) {
+            if (!error && (!detailPayload || !detailPayload.data))
+                error = new Error("train not active");
+            if (!error && Number(detailPayload.data.number) !==
+                          Number(trainNumber))
+                error = new Error("invalid train response");
+            callback(error, detailPayload && detailPayload.data,
+                     error ? 0 : Date.now());
+        });
+    });
+}
+
+function resetActiveCacheForTests() {
+    activeCache = null;
+    activeCallbacks = null;
 }
 
 function fetchSchedule(date, callback) {
@@ -75,9 +140,12 @@ function resolveNearest(callback) {
 }
 
 module.exports = {
+    ACTIVE_CACHE_MAX_AGE_MS,
     closestStation,
     fetchActive,
+    fetchTrain,
     fetchSchedule,
+    resetActiveCacheForTests,
     resolveNearest,
     scheduleDate
 };

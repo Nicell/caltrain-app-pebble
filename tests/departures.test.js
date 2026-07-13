@@ -3,11 +3,13 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { closestStation } = require("../src/pkjs/api.js");
+const api = require("../src/pkjs/api.js");
+const { closestStation } = api;
 const {
 	compactDepartures,
 	compactSchedule,
 	compactScheduleTemplate,
+	compactTrainDetail,
 	parseScheduleTime,
 	scheduleVersion
 } = require("../src/pkjs/schedule_codec.js");
@@ -64,7 +66,9 @@ test("generated station and protocol contracts match their sources", () => {
 		SCHEDULE_CHUNK: 7,
 		SCHEDULE_CHUNK_INDEX: 8,
 		REQUEST_ID: 9,
-		SCHEDULE_STATUS: 10
+		SCHEDULE_STATUS: 10,
+		DETAIL_REQUEST: 11,
+		DETAIL_RESPONSE: 12
 	});
 });
 
@@ -98,6 +102,83 @@ test("drops terminal arrivals and stale departures", () => {
 	const stale = train(102, "San Francisco", "Palo Alto", "San Jose Diridon", now - 121000);
 	assert.equal(decode(compactDepartures(
 		[terminal, stale], "San Francisco", now, 7)).departures.length, 0);
+});
+
+test("preserves original fetch time and full-byte severe delays", () => {
+	const fetchedAt = Date.now() - 90000;
+	const now = Date.now();
+	const delayed = train(777, "San Francisco", "Palo Alto",
+		"San Jose Diridon", now + 180000, 180);
+	const decoded = decode(compactDepartures(
+		[delayed], "Palo Alto", fetchedAt, 12, now));
+	assert.equal(decoded.updatedAt, Math.floor(fetchedAt / 1000));
+	assert.equal(decoded.departures[0][3], 180);
+	delayed.stops[1].minutesLate = 999;
+	assert.equal(decode(compactDepartures(
+		[delayed], "Palo Alto", fetchedAt, 13, now)).departures[0][3], 255);
+});
+
+test("validates and compacts every train-detail stop", () => {
+	const now = Date.now();
+	const value = compactTrainDetail({
+		number: 141,
+		stops: [
+			{ station: "San Francisco", minutesLate: 0 },
+			{ station: "Palo Alto", minutesLate: 125 },
+			{ station: "San Jose Diridon", minutesLate: 130 }
+		]
+	}, now, 44);
+	assert.deepEqual(value.split(",").map(Number), [
+		44, 141, Math.floor(now / 1000), 3, 0, 0, 15, 125, 24, 130
+	]);
+	assert.throws(() => compactTrainDetail({
+		number: 141,
+		stops: [
+			{ station: "Palo Alto", minutesLate: 0 },
+			{ station: "Palo Alto", minutesLate: 1 }
+		]
+	}, now, 1), /invalid/);
+});
+
+test("coalesces active fetches and reuses the original timestamp", async () => {
+	api.resetActiveCacheForTests();
+	const requests = [];
+	const realXhr = globalThis.XMLHttpRequest;
+	const realNow = Date.now;
+	let now = 1000000;
+	Date.now = () => now;
+	globalThis.XMLHttpRequest = class {
+		open(method, url) { this.url = url; }
+		send() { requests.push(this); }
+	};
+	try {
+		const first = new Promise(resolve => api.fetchActive(
+			(error, payload, fetchedAt) => resolve({ error, payload, fetchedAt })));
+		const second = new Promise(resolve => api.fetchActive(
+			(error, payload, fetchedAt) => resolve({ error, payload, fetchedAt })));
+		assert.equal(requests.length, 1);
+		requests[0].status = 200;
+		requests[0].responseText = JSON.stringify({ data: [{ number: 141 }] });
+		requests[0].onload();
+		assert.equal((await first).fetchedAt, 1000000);
+		assert.equal((await second).fetchedAt, 1000000);
+
+		now += 90000;
+		const reused = await new Promise(resolve => api.fetchActive(
+			(error, payload, fetchedAt) => resolve({ error, payload, fetchedAt })));
+		assert.equal(requests.length, 1);
+		assert.equal(reused.fetchedAt, 1000000);
+		const detail = await new Promise(resolve => api.fetchTrain(
+			141, (error, trainValue, fetchedAt) =>
+				resolve({ error, trainValue, fetchedAt })));
+		assert.equal(requests.length, 1);
+		assert.equal(detail.trainValue.number, 141);
+		assert.equal(detail.fetchedAt, 1000000);
+	} finally {
+		Date.now = realNow;
+		globalThis.XMLHttpRequest = realXhr;
+		api.resetActiveCacheForTests();
+	}
 });
 
 function schedulePayload(trains) {

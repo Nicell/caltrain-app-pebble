@@ -491,15 +491,16 @@ static int draw_type_badge(GContext *ctx, const char *type, int center_x, int y)
 
 static void format_active_status(const AppState *state, char *text,
                                  size_t size) {
-  if (state->active_data_source == DATA_SOURCE_SCHEDULE &&
-      !state->phone_connected)
-    snprintf(text, size, "OFFLINE SCHEDULE");
+  if (state->sync_state == SYNC_REQUESTING && !state->active_updated)
+    snprintf(text, size, "CHECKING FOR UPDATES...");
   else if (state->active_updated) {
     char updated[12];
     format_time(state->active_updated, updated, sizeof(updated));
     snprintf(text, size, "UPDATED %s", updated);
-  } else
-    snprintf(text, size, "%s", state->status);
+  } else if (!state->phone_connected)
+    snprintf(text, size, "OFFLINE - SCHEDULED");
+  else
+    snprintf(text, size, "SCHEDULED DEPARTURE");
 }
 
 void ui_draw_detail(GContext *ctx, const AppState *state,
@@ -534,21 +535,25 @@ void ui_draw_detail(GContext *ctx, const AppState *state,
   int minutes = (departure->departure - now + 59) / 60;
   if (minutes < 0) minutes = 0;
   char minute_text[12];
-  snprintf(minute_text, sizeof(minute_text), "%d", minutes);
+  if (minutes >= 100)
+    snprintf(minute_text, sizeof(minute_text), "%dh+", minutes / 60);
+  else
+    snprintf(minute_text, sizeof(minute_text), "%d", minutes);
   GFont countdown_font = minutes < 100 ? s_theme.hero : s_theme.time;
   GSize minute_size = graphics_text_layout_get_content_size(
     minute_text, countdown_font, GRect(0, 0, 100, 60),
     GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
-  int min_width = 28;
+  int min_width = minutes < 100 ? 28 : 0;
   int countdown_right = width - PBL_IF_ROUND_ELSE(18, 5);
   int countdown_x = countdown_right - minute_size.w - min_width - 2;
   draw_text(ctx, minute_text, countdown_font, GColorRed,
             GRect(countdown_x, 111 - content_shift, minute_size.w + 2, 60),
             GTextAlignmentLeft);
-  draw_text(ctx, "min", s_theme.small_bold, GColorRed,
-            GRect(countdown_x + minute_size.w + 2, 132 - content_shift,
-                  min_width, 24),
-            GTextAlignmentLeft);
+  if (minutes < 100)
+    draw_text(ctx, "min", s_theme.small_bold, GColorRed,
+              GRect(countdown_x + minute_size.w + 2, 132 - content_shift,
+                    min_width, 24),
+              GTextAlignmentLeft);
   int detail_divider_y = 176 - content_shift;
   int detail_metadata_y = 181 - content_shift;
   draw_line(ctx, GColorLightGray, GPoint(0, detail_divider_y),
@@ -560,7 +565,10 @@ void ui_draw_detail(GContext *ctx, const AppState *state,
       departure->minutes_late > 1) {
     char delay[16];
     snprintf(text, sizeof(text), "Scheduled %s", scheduled);
-    snprintf(delay, sizeof(delay), "+%d min", departure->minutes_late);
+    if (departure->minutes_late >= 100)
+      snprintf(delay, sizeof(delay), "+%dh+", departure->minutes_late / 60);
+    else
+      snprintf(delay, sizeof(delay), "+%d min", departure->minutes_late);
     GSize scheduled_size = graphics_text_layout_get_content_size(
       text, s_theme.small, GRect(0, 0, width, 28),
       GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);

@@ -29,8 +29,9 @@ function trainTypeCode(type) {
     return 0;
 }
 
-function compactDepartures(trains, station, nowMs, requestId) {
+function compactDepartures(trains, station, updatedAtMs, requestId, nowMs) {
     const now = nowMs === undefined ? Date.now() : nowMs;
+    const updatedAt = updatedAtMs === undefined ? now : updatedAtMs;
     const departures = [];
     for (let index = 0; index < trains.length; index++) {
         const train = trains[index];
@@ -51,16 +52,39 @@ function compactDepartures(trains, station, nowMs, requestId) {
             Number(train.number),
             destinationIndex,
             Math.floor(departureTime / 1000),
-            Math.max(0, Math.min(99, stop.minutesLate || 0)),
+            Math.max(0, Math.min(255, Math.round(stop.minutesLate || 0))),
             trainTypeCode(train.type)
         ]);
     }
     departures.sort(function (left, right) { return left[2] - right[2]; });
     departures.splice(MAX_DEPARTURES);
-    const fields = [requestId >>> 0, station, Math.floor(now / 1000),
+    const fields = [requestId >>> 0, station, Math.floor(updatedAt / 1000),
         departures.length];
     for (let index = 0; index < departures.length; index++)
         Array.prototype.push.apply(fields, departures[index]);
+    return fields.join(",");
+}
+
+function compactTrainDetail(train, updatedAtMs, requestId) {
+    const trainNumber = Number(train && train.number);
+    const updatedAt = Number(updatedAtMs);
+    const stops = train && train.stops;
+    if (!isFinite(trainNumber) || trainNumber <= 0 || trainNumber > 65535 ||
+        !isFinite(updatedAt) || updatedAt <= 0 ||
+        !Array.isArray(stops) || !stops.length || stops.length > STATIONS.length)
+        throw new Error("invalid train detail");
+    const fields = [requestId >>> 0, trainNumber,
+        Math.floor(updatedAt / 1000), stops.length];
+    const seen = {};
+    for (let index = 0; index < stops.length; index++) {
+        const station = stationIndex(stops[index].station);
+        const late = Math.round(Number(stops[index].minutesLate || 0));
+        if (station < 0 || seen[station] || !isFinite(late) ||
+            late < 0 || late > 255)
+            throw new Error("invalid train detail stop");
+        seen[station] = true;
+        fields.push(station, late);
+    }
     return fields.join(",");
 }
 
@@ -215,6 +239,7 @@ module.exports = {
     STATIONS,
     bytesToHex,
     compactDepartures,
+    compactTrainDetail,
     compactSchedule,
     compactScheduleTemplate,
     hexToBytes,

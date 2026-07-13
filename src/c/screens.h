@@ -28,3 +28,5 @@ int screens_scroll_position(const AppState *state);
 int screens_scroll_limit(const AppState *state, const UiLayout *layout);
 int screens_scroll_row_height(const AppState *state);
 bool screens_set_scroll(AppState *state, const UiLayout *layout, int position);
+bool screens_set_scroll_visual(AppState *state, const UiLayout *layout,
+                               int position);

@@ -90,7 +90,11 @@ static bool scheduled_matches_primary(const Departure *scheduled,
                                 primary[index].minutes_late * 60;
     int32_t difference = primary_scheduled - scheduled->departure;
     if (difference < 0) difference = -difference;
-    if (difference <= 30 * 60) return true;
+    // Exact delay reconstruction identifies the service-day occurrence even
+    // when the estimate is hours late or the trip crosses midnight. A wide
+    // same-occurrence guard tolerates timetable drift but keeps the same train
+    // number on adjacent service days (24 hours apart) distinct.
+    if (difference <= 6 * 60 * 60) return true;
   }
   return false;
 }
@@ -157,7 +161,8 @@ bool app_state_open_selected_departure(AppState *state) {
   state->active_data_source = state->active_departure.source ?
                               (DataSource)state->active_departure.source :
                               state->data_source;
-  state->active_updated = state->last_updated;
+  state->active_updated = state->active_data_source == DATA_SOURCE_SCHEDULE ?
+                          0 : state->last_updated;
   state->route_count = 0;
   state->route_boarding_index = 0;
   state->route_selected = 0;

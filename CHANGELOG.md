@@ -2,6 +2,15 @@
 
 All notable changes to Caltrain.app for Pebble will be documented here.
 
+## 1.3.0 — 2026-07-13
+
+- Added correlated, two-minute train-detail polling with live per-stop route estimates and schedule fallback when detail data becomes stale.
+- Reused and coalesced recent active-train fetches on the phone while preserving the payload's original freshness timestamp.
+- Corrected live/scheduled merging for delays through 255 minutes, midnight crossings, and adjacent service days that reuse train numbers.
+- Animated Up and Down navigation with faster retargetable spring scrolling, continuous held-button movement, and coalesced boundary bounces on departures, stations, and route stops.
+- Stabilized touch and button scrolling across variable or delayed animation frames so movement settles without overshoot or jitter.
+- Added compact hour formatting for long overview countdowns and delay labels.
+
 ## 1.2.1 — 2026-07-11
 
 - Fixed hardware-button focus resetting to the first visible row before every Up, Down, or Select action.

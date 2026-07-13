@@ -9,5 +9,7 @@ module.exports = {
     "SCHEDULE_CHUNK": 7,
     "SCHEDULE_CHUNK_INDEX": 8,
     "REQUEST_ID": 9,
-    "SCHEDULE_STATUS": 10
+    "SCHEDULE_STATUS": 10,
+    "DETAIL_REQUEST": 11,
+    "DETAIL_RESPONSE": 12
 };
